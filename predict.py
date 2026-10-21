@@ -1,0 +1,64 @@
+"""Inference wrapper used by app.py (and usable from the command line).
+
+    python predict.py path/to/fish.jpg
+"""
+import sys
+from pathlib import Path
+
+import torch
+from PIL import Image
+from torchvision import transforms
+
+import config
+from model import build_model
+from utils import get_device, is_invasive
+
+
+class FishClassifier:
+    def __init__(self, ckpt_path: Path = config.MODEL_PATH, device=None):
+        self.device = device or get_device()
+        ckpt = torch.load(ckpt_path, map_location=self.device, weights_only=True)
+        self.class_names = ckpt["class_names"]
+        self.model_name = ckpt["model_name"]
+        self.val_acc = ckpt.get("val_acc")
+        img_size = ckpt.get("img_size", config.IMG_SIZE)
+
+        self.model = build_model(self.model_name, len(self.class_names), pretrained=False)
+        self.model.load_state_dict(ckpt["model_state"])
+        self.model.to(self.device).eval()
+
+        self.tf = transforms.Compose([
+            transforms.Resize((img_size, img_size)),
+            transforms.ToTensor(),
+            transforms.Normalize(config.IMAGENET_MEAN, config.IMAGENET_STD),
+        ])
+
+    @torch.no_grad()
+    def predict(self, image: Image.Image, top_k: int = config.TOP_K,
+                threshold: float = config.CONFIDENCE_THRESHOLD) -> dict:
+        x = self.tf(image.convert("RGB")).unsqueeze(0).to(self.device)
+        probs = torch.softmax(self.model(x), dim=1)[0]
+        conf, idx = probs.topk(min(top_k, len(self.class_names)))
+        top = [{"species": self.class_names[i], "confidence": float(c),
+                "invasive": is_invasive(self.class_names[i])}
+               for c, i in zip(conf.tolist(), idx.tolist())]
+
+        best = top[0]
+        if best["confidence"] < threshold:
+            status = "uncertain"
+        elif best["invasive"]:
+            status = "invasive"
+        else:
+            status = "not_listed_invasive"
+        return {"prediction": best["species"], "confidence": best["confidence"],
+                "invasive": best["invasive"], "status": status, "top_k": top}
+
+
+if __name__ == "__main__":
+    if len(sys.argv) < 2:
+        sys.exit("Usage: python predict.py <image_path>")
+    clf = FishClassifier()
+    res = clf.predict(Image.open(sys.argv[1]))
+    print(f"Prediction: {res['prediction']} ({res['confidence']:.1%}) -> {res['status']}")
+    for t in res["top_k"]:
+        print(f"  {t['species']:<25} {t['confidence']:.1%}  {'[INVASIVE]' if t['invasive'] else ''}")

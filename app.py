@@ -358,10 +358,18 @@ def main():
                 if c3.button("View", key=f"view-{key}"):
                     st.session_state["focus"] = key
                     st.rerun()
-            rows = [{"file": a[1], "prediction": a[3]["prediction"],
-                     "confidence": round(a[3]["confidence"], 4), "status": a[3]["status"],
-                     "possible_invasive": "; ".join(t["species"] for t in a[4])}
-                    for a in analyzed]
+            rows = [
+                    {
+                        "file": a[1],
+                        "prediction": a[3].get("prediction", "No fish detected"),
+                        "confidence": round(a[3].get("confidence", 0.0), 4),
+                        "status": a[3].get("status", "unknown"),
+                        "possible_invasive": "; ".join(
+                            t["species"] for t in a[4]
+                        ),
+                    }
+                    for a in analyzed
+                ]
             st.download_button("Download all results (CSV)", pd.DataFrame(rows).to_csv(index=False),
                                "predictions.csv", "text/csv")
 

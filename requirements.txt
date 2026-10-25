@@ -7,3 +7,4 @@ matplotlib
 Pillow
 tqdm
 streamlit>=1.30
+transformers

@@ -2,6 +2,7 @@
 
 Run:  streamlit run app.py
 """
+import hashlib
 import html
 import io
 
@@ -9,6 +10,9 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 from PIL import Image
+
+import torch
+from transformers import CLIPProcessor, CLIPModel
 
 import config
 from predict import FishClassifier
@@ -24,13 +28,20 @@ POSSIBLE_INVASIVE_MIN = 0.10
 # Images with less fine detail than this (smooth fog, blank wall, covered lens) are rejected
 # before classification. Lower it if real fish photos get rejected; raise it if blank frames slip through.
 MIN_DETAIL = 2.0
+# Below this top-1 confidence the image is treated as "not a known fish" and no species
+# guess is shown (the model is closed-set, so junk like a ball still gets a "closest species").
+# Tune it: too high hides hard real fish, too low lets junk show a guess.
+NOT_FISH_BELOW = 0.3
+# A low fish-likeness score alone doesn't reject an image if the model is at least this
+# confident, so real fish with unusual features aren't thrown out. Raise it to reject more junk.
+CONFIDENT_OVERRIDE = 0.85
 # Test-set results from the latest training run (update these after retraining).
 TEST_METRICS = {
-    "Test accuracy": "97.6%",
-    "Top-3 accuracy": "99.3%",
-    "Invasive precision": "0.993",
-    "Invasive recall": "0.987",
-    "Invasive F1": "0.990",
+    "Test accuracy": "98.24%",
+    "Top-3 accuracy": "99.53%",
+    "Invasive precision": "0.992",
+    "Invasive recall": "0.989",
+    "Invasive F1": "0.991",
 }
 
 CSS = """
@@ -78,23 +89,33 @@ footer {visibility: hidden;}
 </style>
 """
 
+@st.cache_resource(show_spinner="Loading Binary Filter (CLIP)...")
+def load_binary_filter():
+    model_id = "openai/clip-vit-base-patch32"
+    return CLIPModel.from_pretrained(model_id), CLIPProcessor.from_pretrained(model_id)
 
-@st.cache_resource(show_spinner="Loading model...")
+def is_actually_a_fish(img, model, processor, threshold=0.25):
+    """Zero-shot text-image comparison to filter out non-fish objects."""
+    texts = ["a photo of a fish", "a photo of a non-fish object, food, or item"]
+    inputs = processor(text=texts, images=img, return_tensors="pt", padding=True)
+    with torch.no_grad():
+        probs = model(**inputs).logits_per_image.softmax(dim=1)[0]
+    return probs[0].item() >= threshold
+
+@st.cache_resource(show_spinner="Loading main species model...")
 def load_classifier():
     return FishClassifier()
-
 
 def load_image(data: bytes):
     """Return an RGB PIL image, or None if the bytes are not a readable image."""
     try:
         img = Image.open(io.BytesIO(data))
-        img.load()  # forces full decode so truncated/corrupt files fail here
+        img.load()  
         img = img.convert("RGB")
         img.thumbnail((MAX_SIDE, MAX_SIDE))
         return img
     except Exception:
         return None
-
 
 def looks_featureless(img: Image.Image) -> bool:
     """True for blank, foggy or covered-lens frames that have almost no fine detail."""
@@ -102,20 +123,54 @@ def looks_featureless(img: Image.Image) -> bool:
     detail = np.abs(np.diff(g, axis=0)).mean() + np.abs(np.diff(g, axis=1)).mean()
     return float(detail) < MIN_DETAIL
 
+POSSIBLE_INVASIVE_MIN_TOP1 = 0.4
 
 def find_possible_invasive(res: dict) -> list:
     """Invasive species in the top-K that the main verdict doesn't already cover."""
-    if res["status"] in ("invasive", "blank"):
+    if res["status"] in ("invasive", "blank", "not_fish"):
+        return []
+    if res["confidence"] < POSSIBLE_INVASIVE_MIN_TOP1:
         return []
     return [t for t in res["top_k"]
             if t["invasive"] and t["confidence"] >= POSSIBLE_INVASIVE_MIN]
 
+def analyze(clf, clip_model, clip_processor, img: Image.Image, top_k: int, threshold: float, fam_min: float = 0.0):
+    """Run the two-stage model and apply the app-level checks."""
+    if looks_featureless(img):
+        return {"status": "blank", "top_k": []}, []
+        
+    # --- STAGE 1: CLIP Binary Filter ---
+    if not is_actually_a_fish(img, clip_model, clip_processor):
+        return {"status": "not_fish", "prediction": "Not Fish", "confidence": 0.0, "top_k": []}, []
+
+    # --- STAGE 2: Main Species Classifier ---
+    res = clf.predict(img, top_k=max(top_k, 3), threshold=threshold)
+    
+    fam = res.get("familiarity")
+    if res["status"] != "not_fish" and (res["confidence"] < NOT_FISH_BELOW or (
+            fam is not None and fam < fam_min and res["confidence"] < CONFIDENT_OVERRIDE)):
+        res["status"] = "not_fish"
+        
+    return res, find_possible_invasive(res)
+
+def needs_review(res: dict, possible: list) -> bool:
+    return res["status"] in ("uncertain", "blank", "not_fish") or bool(possible)
+
+def one_line(res: dict, possible: list) -> str:
+    """Short status text for the previous-results list."""
+    s, flag = res["status"], " (possible invasive)" if possible else ""
+    if s == "invasive":
+        return f"⚠️ Invasive: {res['prediction']} ({res['confidence']:.0%})"
+    if s in ("blank", "not_fish"):
+        return "📷 No fish detected"
+    if s == "uncertain":
+        return "🤔 Not sure" + flag
+    return f"✅ {res['prediction']} ({res['confidence']:.0%})" + flag
 
 def card(kind: str, tag: str, name: str, sub: str) -> str:
-    """HTML result card. `name` is escaped; `sub` may contain trusted markup built below."""
+    """HTML result card."""
     return (f'<div class="result-card {kind}"><div class="tag">{tag}</div>'
             f'<div class="name">{html.escape(name)}</div><div class="sub">{sub}</div></div>')
-
 
 def bars(top: list) -> str:
     rows = ""
@@ -128,12 +183,17 @@ def bars(top: list) -> str:
                  f'<div class="bar-val">{t["confidence"] * 100:.1f}%</div></div>')
     return f'<div class="bars-title">Top predictions</div>{rows}'
 
-
 def show_result(res: dict, possible: list, top_k: int):
     if res["status"] == "blank":
         st.markdown(card("blank", "📷 No fish detected", "Blank or featureless image",
                          "This image looks blank, foggy or featureless, so it wasn't classified. "
                          "Check the lens and lighting, then try again."), unsafe_allow_html=True)
+        return
+        
+    if res["status"] == "not_fish":
+        st.markdown(card("blank", "📷 Not a Fish", "Invalid Image Detected",
+                         "This image appears to be a random object, food, or landscape. "
+                         "Please upload a clear photo of a fish."), unsafe_allow_html=True)
         return
 
     pct = f"{res['confidence']:.1%}"
@@ -156,8 +216,8 @@ def show_result(res: dict, possible: list, top_k: int):
                          f"<b>{names}</b> appear among the top predictions. "
                          "Verify with an expert before ruling it out."), unsafe_allow_html=True)
 
-    st.markdown(bars(res["top_k"][:top_k]), unsafe_allow_html=True)
-
+    if res.get("top_k"):
+        st.markdown(bars(res["top_k"][:top_k]), unsafe_allow_html=True)
 
 def main():
     st.markdown(CSS, unsafe_allow_html=True)
@@ -168,12 +228,25 @@ def main():
     if not config.MODEL_PATH.exists():
         st.error("No trained model found. Run `python train_model.py` first.")
         st.stop()
+        
     clf = load_classifier()
+    clip_model, clip_processor = load_binary_filter()
 
     with st.sidebar:
         st.header("Settings")
         threshold = st.slider("Confidence threshold", 0.1, 0.95, config.CONFIDENCE_THRESHOLD, 0.05)
         top_k = st.slider("Top-K predictions", 1, 5, config.TOP_K)
+        fam_min = 0.0
+        
+        # FIXED: Check if attribute exists before accessing it to prevent AttributeError
+        if hasattr(clf, 'protos') and clf.protos is not None:
+            fam_min = st.slider("Fish-likeness cutoff", 0.0, 1.0,
+                                min(round(clf.familiarity_min, 2), 1.0), 0.01,
+                                help="Images whose features are less fish-like than this are "
+                                     "rejected as 'not a known fish'.")
+        else:
+            st.caption("Fish-likeness check is off. Run build_prototypes.py to enable it.")
+            
         st.markdown("---")
         st.subheader("Model")
         st.write(f"**Backbone:** {clf.model_name}")
@@ -186,8 +259,7 @@ def main():
         with st.expander("Invasive species list"):
             for n in sorted(config.INVASIVE_SPECIES):
                 st.write(f"• {n}")
-        st.caption("Predictions are an aid, not a substitute for expert identification. "
-                   "Report suspected invasive species to local authorities.")
+        st.caption("Predictions are an aid, not a substitute for expert identification.")
 
     st.info(f"ℹ️ This model only knows the **{len(clf.class_names)} species** it was trained on. "
             "Any other fish, or a non-fish photo, is forced into the closest of those species, "
@@ -197,19 +269,24 @@ def main():
         st.caption("⚠️ = on the invasive species list")
 
     tab_up, tab_cam = st.tabs(["📁 Upload images", "📷 Camera"])
-    images, bad_files = [], []
+    images, bad_files, seen_keys = [], [], set()
+
+    def add_image(key: str, name: str, data: bytes):
+        img = load_image(data)
+        if img is None:
+            bad_files.append(name)
+        elif key not in seen_keys:  
+            seen_keys.add(key)
+            images.append((key, name, img))
+
     with tab_up:
         files = st.file_uploader("Upload fish photos", type=["jpg", "jpeg", "png", "webp"],
                                  accept_multiple_files=True)
         for f in files or []:
-            img = load_image(f.getvalue())
-            if img is None:
-                bad_files.append(f.name)
-            else:
-                images.append((f.name, img))
+            data = f.getvalue()
+            add_image(hashlib.md5(data).hexdigest()[:12], f.name, data)
+            
     with tab_cam:
-        # camera_input starts the webcam as soon as it is rendered, so only render it on request.
-        # The captured photo is kept in session_state so it survives turning the camera off.
         camera_on = st.checkbox("Turn on camera")
         if camera_on:
             shot = st.camera_input("Take a photo")
@@ -217,8 +294,7 @@ def main():
                 st.session_state["cam_bytes"] = shot.getvalue()
         if st.session_state.get("cam_bytes"):
             if camera_on:
-                st.caption("📸 A photo is saved. Take a new one to replace it, or turn the camera "
-                           "off to remove it.")
+                st.caption("📸 A photo is saved. Take a new one to replace it, or turn the camera off to remove it.")
             else:
                 st.success("📸 Photo captured and saved.")
                 if st.button("Remove captured photo"):
@@ -227,58 +303,67 @@ def main():
 
     cam_bytes = st.session_state.get("cam_bytes")
     if cam_bytes:
-        img = load_image(cam_bytes)
-        if img is None:
-            bad_files.append("camera photo")
-        else:
-            images.append(("camera.jpg", img))
+        add_image("cam-" + hashlib.md5(cam_bytes).hexdigest()[:12], "camera.jpg", cam_bytes)
 
     for name in bad_files:
-        st.warning(f"Couldn't read **{name}**. The file may be corrupt or not a valid image, "
-                   "so it was skipped.")
+        st.warning(f"Couldn't read **{name}**. The file may be corrupt or not a valid image.")
 
     if not images:
         st.info("Upload or capture an image to begin.")
         return
 
-    # Run all predictions first so the summary can sit above the per-image results.
-    # Always ask for at least 3 so the possible-invasive check has something to look at.
-    results = []
-    for name, img in images:
-        res = clf.predict(img, top_k=max(top_k, 3), threshold=threshold)
-        if looks_featureless(img):
-            res["status"] = "blank"
-        possible = find_possible_invasive(res)
-        results.append((name, img, res, possible))
+    order = st.session_state.setdefault("order", [])
+    for key, _, _ in images:
+        if key not in order:
+            order.append(key)
+            st.session_state["focus"] = None  
+            
+    analyzed = []
+    for key, name, img in sorted(images, key=lambda t: order.index(t[0]), reverse=True):
+        res, possible = analyze(clf, clip_model, clip_processor, img, top_k, threshold, fam_min)
+        analyzed.append((key, name, img, res, possible)) 
 
-    n_invasive = sum(r["status"] == "invasive" for _, _, r, _ in results)
-    n_review = sum(r["status"] in ("uncertain", "blank") or bool(p) for _, _, r, p in results)
-    n_clear = len(results) - n_invasive - n_review
+    latest_key = analyzed[0][0]
+    focus = st.session_state.get("focus")
+    main_key = focus if any(a[0] == focus for a in analyzed) else latest_key
+    main = next(a for a in analyzed if a[0] == main_key)
+    others = [a for a in analyzed if a[0] != main_key]
 
-    st.subheader("Summary")
-    m1, m2, m3, m4 = st.columns(4)
-    m1.metric("Images", len(results))
-    m2.metric("Invasive", n_invasive)
-    m3.metric("Not invasive", n_clear)
-    m4.metric("Needs review", n_review)
-    st.caption("Needs review = low confidence, a blank image, or an invasive species among the top predictions.")
+    st.subheader("Latest result" if main_key == latest_key else "Selected result")
+    if main_key != latest_key and st.button("Back to latest photo"):
+        st.session_state["focus"] = None
+        st.rerun()
+        
+    _, name, img, res, possible = main
+    with st.container(border=True):
+        c1, c2 = st.columns([1, 1.3], gap="large")
+        c1.image(img, caption=name)
+        with c2:
+            show_result(res, possible, top_k)
+            if res.get("familiarity") is not None:
+                st.caption(f"Fish-likeness: {res['familiarity']:.2f} (cutoff {fam_min:.2f})")
 
-    st.subheader("Results")
-    rows = []
-    for name, img, res, possible in results:
-        rows.append({"file": name, "prediction": res["prediction"],
-                     "confidence": round(res["confidence"], 4), "status": res["status"],
-                     "possible_invasive": "; ".join(t["species"] for t in possible)})
-        with st.container(border=True):
-            c1, c2 = st.columns([1, 1.3], gap="large")
-            c1.image(img, caption=name)
-            with c2:
-                show_result(res, possible, top_k)
-
-    if len(rows) > 1:
-        st.download_button("Download results (CSV)", pd.DataFrame(rows).to_csv(index=False),
-                           "predictions.csv", "text/csv")
-
+    if others:
+        with st.expander(f"Previous results ({len(others)})"):
+            n_invasive = sum(a[3]["status"] == "invasive" for a in analyzed)
+            n_review = sum(needs_review(a[3], a[4]) for a in analyzed)
+            n_clear = len(analyzed) - n_invasive - n_review
+            st.caption(f"Across all {len(analyzed)} images: {n_invasive} invasive, "
+                       f"{n_clear} not invasive, {n_review} need review.")
+            for key, o_name, o_img, o_res, o_possible in others:
+                c1, c2, c3 = st.columns([1, 4, 1.5])
+                c1.image(o_img, width=64)
+                c2.write(f"**{o_name}**")
+                c2.caption(one_line(o_res, o_possible))
+                if c3.button("View", key=f"view-{key}"):
+                    st.session_state["focus"] = key
+                    st.rerun()
+            rows = [{"file": a[1], "prediction": a[3]["prediction"],
+                     "confidence": round(a[3]["confidence"], 4), "status": a[3]["status"],
+                     "possible_invasive": "; ".join(t["species"] for t in a[4])}
+                    for a in analyzed]
+            st.download_button("Download all results (CSV)", pd.DataFrame(rows).to_csv(index=False),
+                               "predictions.csv", "text/csv")
 
 if __name__ == "__main__":
     main()

@@ -11,8 +11,7 @@ import pandas as pd
 import streamlit as st
 from PIL import Image
 
-import torch
-from transformers import CLIPProcessor, CLIPModel
+from clip_gate import FishGate
 
 import config
 from predict import FishClassifier
@@ -89,18 +88,9 @@ footer {visibility: hidden;}
 </style>
 """
 
-@st.cache_resource(show_spinner="Loading Binary Filter (CLIP)...")
-def load_binary_filter():
-    model_id = "openai/clip-vit-base-patch32"
-    return CLIPModel.from_pretrained(model_id), CLIPProcessor.from_pretrained(model_id)
-
-def is_actually_a_fish(img, model, processor, threshold=0.25):
-    """Zero-shot text-image comparison to filter out non-fish objects."""
-    texts = ["a photo of a fish", "a photo of a non-fish object, food, or item"]
-    inputs = processor(text=texts, images=img, return_tensors="pt", padding=True)
-    with torch.no_grad():
-        probs = model(**inputs).logits_per_image.softmax(dim=1)[0]
-    return probs[0].item() >= threshold
+@st.cache_resource(show_spinner="Loading fish gate (CLIP)...")
+def load_gate():
+    return FishGate()
 
 @st.cache_resource(show_spinner="Loading main species model...")
 def load_classifier():
@@ -134,23 +124,32 @@ def find_possible_invasive(res: dict) -> list:
     return [t for t in res["top_k"]
             if t["invasive"] and t["confidence"] >= POSSIBLE_INVASIVE_MIN]
 
-def analyze(clf, clip_model, clip_processor, img: Image.Image, top_k: int, threshold: float, fam_min: float = 0.0):
-    """Run the two-stage model and apply the app-level checks."""
+def analyze(clf, gate, img: Image.Image, top_k: int, threshold: float, fam_min: float = 0.0):
+    """Classifier first; CLIP only breaks ties when the classifier is unsure."""
     if looks_featureless(img):
         return {"status": "blank", "top_k": []}, []
-        
-    # --- STAGE 1: CLIP Binary Filter ---
-    if not is_actually_a_fish(img, clip_model, clip_processor):
-        return {"status": "not_fish", "prediction": "Not Fish", "confidence": 0.0, "top_k": []}, []
 
-    # --- STAGE 2: Main Species Classifier ---
     res = clf.predict(img, top_k=max(top_k, 3), threshold=threshold)
-    
-    fam = res.get("familiarity")
-    if res["status"] != "not_fish" and (res["confidence"] < NOT_FISH_BELOW or (
-            fam is not None and fam < fam_min and res["confidence"] < CONFIDENT_OVERRIDE)):
-        res["status"] = "not_fish"
-        
+    sure = res["status"] != "not_fish" and res["confidence"] >= CONFIDENT_OVERRIDE
+
+    if not sure:
+        score = gate.fish_score(img)
+        res["fish_score"] = score
+        if score < gate.threshold:
+            # Classifier is unsure AND CLIP says no fish -> reject
+            return {"status": "not_fish", "prediction": "Not Fish",
+                    "confidence": 0.0, "top_k": [], "fish_score": score}, []
+        if res["status"] == "not_fish":
+            # Classifier said not_fish but CLIP says fish (e.g. an odd catfish photo):
+            # don't reject, ask for review instead.
+            res["status"] = "uncertain"
+
+        fam = res.get("familiarity")
+        if res["confidence"] < NOT_FISH_BELOW or (
+                fam is not None and fam < fam_min and res["confidence"] < CONFIDENT_OVERRIDE):
+            # Gate already said it's a fish, so show "not sure" instead of "not a fish"
+            res["status"] = "uncertain"
+
     return res, find_possible_invasive(res)
 
 def needs_review(res: dict, possible: list) -> bool:
@@ -230,7 +229,7 @@ def main():
         st.stop()
         
     clf = load_classifier()
-    clip_model, clip_processor = load_binary_filter()
+    gate = load_gate()
 
     with st.sidebar:
         st.header("Settings")
@@ -320,7 +319,7 @@ def main():
             
     analyzed = []
     for key, name, img in sorted(images, key=lambda t: order.index(t[0]), reverse=True):
-        res, possible = analyze(clf, clip_model, clip_processor, img, top_k, threshold, fam_min)
+        res, possible = analyze(clf, gate, img, top_k, threshold, fam_min)      
         analyzed.append((key, name, img, res, possible)) 
 
     latest_key = analyzed[0][0]
@@ -342,7 +341,8 @@ def main():
             show_result(res, possible, top_k)
             if res.get("familiarity") is not None:
                 st.caption(f"Fish-likeness: {res['familiarity']:.2f} (cutoff {fam_min:.2f})")
-
+            if res.get("fish_score") is not None:
+                st.caption(f"CLIP fish score: {res['fish_score']:.2f} (cutoff {gate.threshold:.2f}, {gate.mode})")
     if others:
         with st.expander(f"Previous results ({len(others)})"):
             n_invasive = sum(a[3]["status"] == "invasive" for a in analyzed)

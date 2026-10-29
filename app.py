@@ -1,4 +1,4 @@
-"""Streamlit web app for multi-fish classification + invasive species alerts.
+"""Streamlit web app for multi-fish classification + GPS mapping.
 
 Run:  streamlit run app.py
 """
@@ -9,7 +9,7 @@ import io
 import numpy as np
 import pandas as pd
 import streamlit as st
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ExifTags
 from transformers import pipeline
 
 from clip_gate import FishGate
@@ -19,7 +19,6 @@ from utils import is_invasive
 
 st.set_page_config(page_title="Invasive Fish Detector", page_icon="🐟", layout="wide")
 
-# Longest image side is capped before inference/display
 MAX_SIDE = 2048
 POSSIBLE_INVASIVE_MIN = 0.10
 MIN_DETAIL = 2.0
@@ -91,15 +90,35 @@ def load_classifier():
 def load_detector():
     return pipeline(task="zero-shot-object-detection", model="google/owlvit-base-patch32")
 
+def extract_gps(img: Image.Image):
+    """Extracts EXIF GPS coordinates and converts to decimal lat/lon."""
+    try:
+        exif = img.getexif()
+        gps_ifd = exif.get_ifd(0x8825)
+        if not gps_ifd:
+            return None, None
+        
+        def to_dec(val, ref):
+            d, m, s = val
+            dec = float(d) + float(m)/60 + float(s)/3600
+            return -dec if ref in ['S', 'W'] else dec
+            
+        lat = to_dec(gps_ifd[2], gps_ifd[1])
+        lon = to_dec(gps_ifd[4], gps_ifd[3])
+        return lat, lon
+    except Exception:
+        return None, None
+
 def load_image(data: bytes):
     try:
         img = Image.open(io.BytesIO(data))
+        lat, lon = extract_gps(img)
         img.load()  
         img = img.convert("RGB")
         img.thumbnail((MAX_SIDE, MAX_SIDE))
-        return img
+        return img, lat, lon
     except Exception:
-        return None
+        return None, None, None
 
 def looks_featureless(img: Image.Image) -> bool:
     g = np.asarray(img.convert("L").resize((128, 128)), dtype=np.float32)
@@ -148,7 +167,6 @@ def iou(boxA, boxB):
     return interArea / float(boxAArea + boxBArea - interArea + 1e-6)
 
 def detect_fish_boxes(detector, img: Image.Image, score_threshold: float = 0.15, max_fish: int = 10):
-    """Find distinct fish bounding boxes using zero-shot object detection."""
     try:
         raw_results = detector(img, candidate_labels=["a fish"], score_threshold=score_threshold)
     except Exception:
@@ -159,7 +177,6 @@ def detect_fish_boxes(detector, img: Image.Image, score_threshold: float = 0.15,
     for item in sorted_res:
         b = item["box"]
         box_tuple = (b["xmin"], b["ymin"], b["xmax"], b["ymax"])
-        # Non-Maximum Suppression (NMS) to avoid overlapping boxes for the same fish
         if not any(iou(box_tuple, existing) > 0.35 for existing in boxes):
             boxes.append(box_tuple)
             if len(boxes) >= max_fish:
@@ -188,10 +205,7 @@ def annotate_image(img: Image.Image, detections: list) -> Image.Image:
         status = item["res"]["status"]
         color = "#e5484d" if status == "invasive" else ("#f5a524" if status == "uncertain" else "#30a46c")
         
-        # Bounding Box
         draw.rectangle(box, outline=color, width=5)
-        
-        # Label Badge
         text = f"#{idx}: {item['res']['prediction']}" if status not in ("blank", "not_fish") else f"#{idx}: Unknown"
         bbox = draw.textbbox((box[0], box[1]), text)
         draw.rectangle([bbox[0]-3, bbox[1]-3, bbox[2]+5, bbox[3]+3], fill=color)
@@ -200,16 +214,18 @@ def annotate_image(img: Image.Image, detections: list) -> Image.Image:
     return annotated
 
 def analyze_full_photo(clf, gate, detector, img: Image.Image, top_k: int, threshold: float, fam_min: float = 0.0, det_threshold: float = 0.15):
-    """Detect multiple fish, crop each, and analyze them individually."""
     boxes = detect_fish_boxes(detector, img, score_threshold=det_threshold)
     
-    # Fallback to full-image classification if no bounding boxes meet detection threshold
     if not boxes:
         res, possible = analyze_crop(clf, gate, img, top_k, threshold, fam_min)
         w, h = img.size
         return [(0, (0, 0, w, h), img, res, possible)], img
 
     detections = []
+    
+    # NOTE: If batch processing is implemented in predict.py, you would gather all cropped 
+    # images here, pass them to clf.predict_batch(crops), and zip the results. 
+    # For now, we fall back to sequential loop to maintain compatibility with your existing model class.
     for idx, box in enumerate(boxes):
         cropped = crop_box(img, box)
         res, possible = analyze_crop(clf, gate, cropped, top_k, threshold, fam_min)
@@ -218,17 +234,11 @@ def analyze_full_photo(clf, gate, detector, img: Image.Image, top_k: int, thresh
     annotated_img = annotate_image(img, detections)
     return detections, annotated_img
 
-def needs_review(res: dict, possible: list) -> bool:
-    return res["status"] in ("uncertain", "blank", "not_fish") or bool(possible)
-
 def one_line(res: dict, possible: list) -> str:
     s, flag = res["status"], " (possible invasive)" if possible else ""
-    if s == "invasive":
-        return f"⚠️ Invasive: {res['prediction']} ({res['confidence']:.0%})"
-    if s in ("blank", "not_fish"):
-        return "📷 No fish detected"
-    if s == "uncertain":
-        return "🤔 Not sure" + flag
+    if s == "invasive": return f"⚠️ Invasive: {res['prediction']} ({res['confidence']:.0%})"
+    if s in ("blank", "not_fish"): return "📷 No fish detected"
+    if s == "uncertain": return "🤔 Not sure" + flag
     return f"✅ {res['prediction']} ({res['confidence']:.0%})" + flag
 
 def card(kind: str, tag: str, name: str, sub: str) -> str:
@@ -264,7 +274,7 @@ def show_result(res: dict, possible: list, top_k: int):
                          f"Confidence {pct}"), unsafe_allow_html=True)
     elif res["status"] == "uncertain":
         st.markdown(card("uncertain", "🤔 No confident match", "Not sure",
-                         f"Closest species is <b>{best}</b> ({pct}), but confidence is low."), unsafe_allow_html=True)
+                         f"Closest species is <b>{best}</b> ({pct})."), unsafe_allow_html=True)
     else:
         st.markdown(card("ok", "✅ Not on the invasive list", res["prediction"],
                          f"Confidence {pct}"), unsafe_allow_html=True)
@@ -280,7 +290,7 @@ def show_result(res: dict, possible: list, top_k: int):
 def main():
     st.markdown(CSS, unsafe_allow_html=True)
     st.markdown('<div class="hero"><h1>🐟 Freshwater Multi-Fish Classifier</h1>'
-                '<p>Deep learning multi-fish detection and invasive species identification.</p></div>',
+                '<p>Deep learning multi-fish detection and GPS invasive species tracking.</p></div>',
                 unsafe_allow_html=True)
 
     if not config.MODEL_PATH.exists():
@@ -293,41 +303,32 @@ def main():
 
     with st.sidebar:
         st.header("Settings")
-        det_threshold = st.slider("Detection Sensitivity", 0.05, 0.50, 0.15, 0.01, 
-                                  help="Lower detects more fish (including small ones); higher reduces false boxes.")
+        det_threshold = st.slider("Detection Sensitivity", 0.05, 0.50, 0.15, 0.01)
         threshold = st.slider("Confidence threshold", 0.1, 0.95, config.CONFIDENCE_THRESHOLD, 0.05)
         top_k = st.slider("Top-K predictions", 1, 5, config.TOP_K)
         fam_min = 0.0
         
         if hasattr(clf, 'protos') and clf.protos is not None:
-            fam_min = st.slider("Fish-likeness cutoff", 0.0, 1.0,
-                                min(round(clf.familiarity_min, 2), 1.0), 0.01)
-        else:
-            st.caption("Fish-likeness check is off.")
+            fam_min = st.slider("Fish-likeness cutoff", 0.0, 1.0, min(round(clf.familiarity_min, 2), 1.0), 0.01)
             
         st.markdown("---")
         st.subheader("Model")
         st.write(f"**Backbone:** {clf.model_name}")
         st.write(f"**Species:** {len(clf.class_names)}")
-        if clf.val_acc:
-            st.write(f"**Val accuracy:** {clf.val_acc:.1%}")
-        st.subheader("Test-set results")
-        for label, value in TEST_METRICS.items():
-            st.write(f"{label}: **{value}**")
 
     tab_up, tab_cam = st.tabs(["📁 Upload images", "📷 Camera"])
     images, bad_files, seen_keys = [], [], set()
 
     def add_image(key: str, name: str, data: bytes):
-        img = load_image(data)
+        img, lat, lon = load_image(data)
         if img is None:
             bad_files.append(name)
         elif key not in seen_keys:  
             seen_keys.add(key)
-            images.append((key, name, img))
+            images.append((key, name, img, lat, lon))
 
     with tab_up:
-        files = st.file_uploader("Upload fish photos", type=["jpg", "jpeg", "png", "webp"],
+        files = st.file_uploader("Upload fish photos (with GPS enabled)", type=["jpg", "jpeg", "png", "webp"],
                                  accept_multiple_files=True)
         for f in files or []:
             data = f.getvalue()
@@ -337,8 +338,7 @@ def main():
         camera_on = st.checkbox("Turn on camera")
         if camera_on:
             shot = st.camera_input("Take a photo")
-            if shot:
-                st.session_state["cam_bytes"] = shot.getvalue()
+            if shot: st.session_state["cam_bytes"] = shot.getvalue()
         if st.session_state.get("cam_bytes"):
             if not camera_on and st.button("Remove captured photo"):
                 del st.session_state["cam_bytes"]
@@ -353,15 +353,27 @@ def main():
         return
 
     order = st.session_state.setdefault("order", [])
-    for key, _, _ in images:
+    for key, _, _, _, _ in images:
         if key not in order:
             order.append(key)
             st.session_state["focus"] = None  
             
     analyzed = []
-    for key, name, img in sorted(images, key=lambda t: order.index(t[0]), reverse=True):
+    map_data = [] # Gather coordinates for map
+    
+    for key, name, img, lat, lon in sorted(images, key=lambda t: order.index(t[0]), reverse=True):
         detections, annotated_img = analyze_full_photo(clf, gate, detector, img, top_k, threshold, fam_min, det_threshold)
-        analyzed.append((key, name, img, detections, annotated_img)) 
+        analyzed.append((key, name, img, detections, annotated_img, lat, lon)) 
+        
+        # Log to map data
+        if lat and lon and isinstance(detections, list) and isinstance(detections[0], dict):
+            for d in detections:
+                status = d["res"]["status"]
+                if status not in ("blank", "not_fish"):
+                    map_data.append({
+                        "lat": lat, "lon": lon, 
+                        "color": "#e5484d" if status == "invasive" else "#30a46c"
+                    })
 
     latest_key = analyzed[0][0]
     focus = st.session_state.get("focus")
@@ -369,41 +381,47 @@ def main():
     main = next(a for a in analyzed if a[0] == main_key)
     others = [a for a in analyzed if a[0] != main_key]
 
-    _, name, raw_img, detections, annotated_img = main
+    _, name, raw_img, detections, annotated_img, m_lat, m_lon = main
     
     st.subheader(f"Results for {name}")
+    if m_lat and m_lon:
+        st.caption(f"📍 Location Data Found: {m_lat:.4f}, {m_lon:.4f}")
+        
     with st.container(border=True):
         c1, c2 = st.columns([1.2, 1.3], gap="large")
         
-        # Left Column: Annotated main image
         if isinstance(detections, list) and isinstance(detections[0], dict):
             c1.image(annotated_img, caption=f"{name} ({len(detections)} fish detected)")
         else:
             c1.image(raw_img, caption=name)
             
-        # Right Column: Per-fish classification outputs
         with c2:
             if isinstance(detections, list) and isinstance(detections[0], dict):
-                st.write(f"### Detected Fish ({len(detections)})")
                 tabs = st.tabs([f"Fish #{d['id']}" for d in detections])
                 for tab, d in zip(tabs, detections):
                     with tab:
                         st.image(d["crop"], width=180)
                         show_result(d["res"], d["possible"], top_k)
             else:
-                # Single fallback
                 _, _, _, res, possible = detections[0]
                 show_result(res, possible, top_k)
 
-    # Previous uploaded images list
+    # Render Geographic Map if coordinates exist
+    if map_data:
+        st.markdown("---")
+        st.subheader("🗺️ Geographic Detections")
+        st.map(pd.DataFrame(map_data), latitude="lat", longitude="lon", color="color", zoom=12)
+
+    # Previous Uploads List
     if others:
         with st.expander(f"Previous photos ({len(others)})"):
-            for key, o_name, o_img, o_dets, o_annotated in others:
+            for key, o_name, o_img, o_dets, o_annotated, o_lat, o_lon in others:
                 c1, c2, c3 = st.columns([1, 4, 1.5])
                 c1.image(o_annotated if isinstance(o_dets, list) and isinstance(o_dets[0], dict) else o_img, width=64)
                 
                 n_fish = len(o_dets) if isinstance(o_dets, list) and isinstance(o_dets[0], dict) else 1
-                c2.write(f"**{o_name}** ({n_fish} fish)")
+                loc_txt = "📍" if o_lat else ""
+                c2.write(f"**{o_name}** ({n_fish} fish) {loc_txt}")
                 if c3.button("View", key=f"view-{key}"):
                     st.session_state["focus"] = key
                     st.rerun()

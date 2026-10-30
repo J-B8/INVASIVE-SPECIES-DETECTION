@@ -1,4 +1,4 @@
-"""Streamlit web app for multi-fish classification + GPS mapping.
+"""Streamlit web app for multi-fish classification.
 
 Run:  streamlit run app.py
 """
@@ -9,7 +9,7 @@ import io
 import numpy as np
 import pandas as pd
 import streamlit as st
-from PIL import Image, ImageDraw, ExifTags
+from PIL import Image, ImageDraw
 from transformers import pipeline
 
 from clip_gate import FishGate
@@ -90,35 +90,15 @@ def load_classifier():
 def load_detector():
     return pipeline(task="zero-shot-object-detection", model="google/owlvit-base-patch32")
 
-def extract_gps(img: Image.Image):
-    """Extracts EXIF GPS coordinates and converts to decimal lat/lon."""
-    try:
-        exif = img.getexif()
-        gps_ifd = exif.get_ifd(0x8825)
-        if not gps_ifd:
-            return None, None
-        
-        def to_dec(val, ref):
-            d, m, s = val
-            dec = float(d) + float(m)/60 + float(s)/3600
-            return -dec if ref in ['S', 'W'] else dec
-            
-        lat = to_dec(gps_ifd[2], gps_ifd[1])
-        lon = to_dec(gps_ifd[4], gps_ifd[3])
-        return lat, lon
-    except Exception:
-        return None, None
-
 def load_image(data: bytes):
     try:
         img = Image.open(io.BytesIO(data))
-        lat, lon = extract_gps(img)
         img.load()  
         img = img.convert("RGB")
         img.thumbnail((MAX_SIDE, MAX_SIDE))
-        return img, lat, lon
+        return img
     except Exception:
-        return None, None, None
+        return None
 
 def looks_featureless(img: Image.Image) -> bool:
     g = np.asarray(img.convert("L").resize((128, 128)), dtype=np.float32)
@@ -223,9 +203,6 @@ def analyze_full_photo(clf, gate, detector, img: Image.Image, top_k: int, thresh
 
     detections = []
     
-    # NOTE: If batch processing is implemented in predict.py, you would gather all cropped 
-    # images here, pass them to clf.predict_batch(crops), and zip the results. 
-    # For now, we fall back to sequential loop to maintain compatibility with your existing model class.
     for idx, box in enumerate(boxes):
         cropped = crop_box(img, box)
         res, possible = analyze_crop(clf, gate, cropped, top_k, threshold, fam_min)
@@ -290,7 +267,7 @@ def show_result(res: dict, possible: list, top_k: int):
 def main():
     st.markdown(CSS, unsafe_allow_html=True)
     st.markdown('<div class="hero"><h1>🐟 Freshwater Multi-Fish Classifier</h1>'
-                '<p>Deep learning multi-fish detection and GPS invasive species tracking.</p></div>',
+                '<p>Deep learning multi-fish detection and species identification.</p></div>',
                 unsafe_allow_html=True)
 
     if not config.MODEL_PATH.exists():
@@ -320,15 +297,15 @@ def main():
     images, bad_files, seen_keys = [], [], set()
 
     def add_image(key: str, name: str, data: bytes):
-        img, lat, lon = load_image(data)
+        img = load_image(data)
         if img is None:
             bad_files.append(name)
         elif key not in seen_keys:  
             seen_keys.add(key)
-            images.append((key, name, img, lat, lon))
+            images.append((key, name, img))
 
     with tab_up:
-        files = st.file_uploader("Upload fish photos (with GPS enabled)", type=["jpg", "jpeg", "png", "webp"],
+        files = st.file_uploader("Upload fish photos", type=["jpg", "jpeg", "png", "webp"],
                                  accept_multiple_files=True)
         for f in files or []:
             data = f.getvalue()
@@ -353,27 +330,16 @@ def main():
         return
 
     order = st.session_state.setdefault("order", [])
-    for key, _, _, _, _ in images:
+    for key, _, _ in images:
         if key not in order:
             order.append(key)
             st.session_state["focus"] = None  
             
     analyzed = []
-    map_data = [] # Gather coordinates for map
     
-    for key, name, img, lat, lon in sorted(images, key=lambda t: order.index(t[0]), reverse=True):
+    for key, name, img in sorted(images, key=lambda t: order.index(t[0]), reverse=True):
         detections, annotated_img = analyze_full_photo(clf, gate, detector, img, top_k, threshold, fam_min, det_threshold)
-        analyzed.append((key, name, img, detections, annotated_img, lat, lon)) 
-        
-        # Log to map data
-        if lat and lon and isinstance(detections, list) and isinstance(detections[0], dict):
-            for d in detections:
-                status = d["res"]["status"]
-                if status not in ("blank", "not_fish"):
-                    map_data.append({
-                        "lat": lat, "lon": lon, 
-                        "color": "#e5484d" if status == "invasive" else "#30a46c"
-                    })
+        analyzed.append((key, name, img, detections, annotated_img)) 
 
     latest_key = analyzed[0][0]
     focus = st.session_state.get("focus")
@@ -381,11 +347,9 @@ def main():
     main = next(a for a in analyzed if a[0] == main_key)
     others = [a for a in analyzed if a[0] != main_key]
 
-    _, name, raw_img, detections, annotated_img, m_lat, m_lon = main
+    _, name, raw_img, detections, annotated_img = main
     
     st.subheader(f"Results for {name}")
-    if m_lat and m_lon:
-        st.caption(f"📍 Location Data Found: {m_lat:.4f}, {m_lon:.4f}")
         
     with st.container(border=True):
         c1, c2 = st.columns([1.2, 1.3], gap="large")
@@ -406,22 +370,15 @@ def main():
                 _, _, _, res, possible = detections[0]
                 show_result(res, possible, top_k)
 
-    # Render Geographic Map if coordinates exist
-    if map_data:
-        st.markdown("---")
-        st.subheader("🗺️ Geographic Detections")
-        st.map(pd.DataFrame(map_data), latitude="lat", longitude="lon", color="color", zoom=12)
-
     # Previous Uploads List
     if others:
         with st.expander(f"Previous photos ({len(others)})"):
-            for key, o_name, o_img, o_dets, o_annotated, o_lat, o_lon in others:
+            for key, o_name, o_img, o_dets, o_annotated in others:
                 c1, c2, c3 = st.columns([1, 4, 1.5])
                 c1.image(o_annotated if isinstance(o_dets, list) and isinstance(o_dets[0], dict) else o_img, width=64)
                 
                 n_fish = len(o_dets) if isinstance(o_dets, list) and isinstance(o_dets[0], dict) else 1
-                loc_txt = "📍" if o_lat else ""
-                c2.write(f"**{o_name}** ({n_fish} fish) {loc_txt}")
+                c2.write(f"**{o_name}** ({n_fish} fish)")
                 if c3.button("View", key=f"view-{key}"):
                     st.session_state["focus"] = key
                     st.rerun()

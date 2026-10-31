@@ -59,6 +59,7 @@ def main():
 
     save_json({
         "model": ckpt["model_name"],
+         "model_mtime": config.MODEL_PATH.stat().st_mtime,
         "test_accuracy": acc,
         "top3_accuracy": top3,
         "macro_f1": report["macro avg"]["f1-score"],

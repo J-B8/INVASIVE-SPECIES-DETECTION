@@ -5,6 +5,7 @@ Run:  streamlit run app.py
 import hashlib
 import html
 import io
+import json
 
 import numpy as np
 import pandas as pd
@@ -264,6 +265,18 @@ def show_result(res: dict, possible: list, top_k: int):
     if res.get("top_k"):
         st.markdown(bars(res["top_k"][:top_k]), unsafe_allow_html=True)
 
+@st.cache_data(show_spinner="Analyzing photo...", max_entries=32)
+def cached_analysis(key, _img, _clf, _gate, _detector,
+                    top_k, threshold, fam_min, det_threshold):
+    return analyze_full_photo(_clf, _gate, _detector, _img,
+                              top_k, threshold, fam_min, det_threshold)
+
+def load_test_metrics():
+    try:
+        return json.loads((config.OUTPUT_DIR / "metrics.json").read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+
 def main():
     st.markdown(CSS, unsafe_allow_html=True)
     st.markdown('<div class="hero"><h1>🐟 Freshwater Multi-Fish Classifier</h1>'
@@ -292,6 +305,19 @@ def main():
         st.subheader("Model")
         st.write(f"**Backbone:** {clf.model_name}")
         st.write(f"**Species:** {len(clf.class_names)}")
+        st.markdown("---")
+        st.subheader("Test metrics")
+        m = load_test_metrics()
+        if m is None:
+            st.caption("Run `python evaluate.py` to show metrics here.")
+        else:
+            st.metric("Test accuracy", f"{m['test_accuracy']:.2%}")
+            st.metric("Top-3 accuracy", f"{m['top3_accuracy']:.2%}")
+            st.metric("Invasive F1", f"{m['invasive_f1']:.3f}")
+            st.caption(f"Precision {m['invasive_precision']:.3f} · "
+                       f"Recall {m['invasive_recall']:.3f}")
+            if config.MODEL_PATH.stat().st_mtime > m.get("model_mtime", 0) + 1:
+                st.warning("Model is newer than these metrics. Re-run evaluate.py.")
 
     tab_up, tab_cam = st.tabs(["📁 Upload images", "📷 Camera"])
     images, bad_files, seen_keys = [], [], set()
@@ -333,34 +359,31 @@ def main():
     for key, _, _ in images:
         if key not in order:
             order.append(key)
-            st.session_state["focus"] = None  
-            
-    analyzed = []
-    
-    for key, name, img in sorted(images, key=lambda t: order.index(t[0]), reverse=True):
-        detections, annotated_img = analyze_full_photo(clf, gate, detector, img, top_k, threshold, fam_min, det_threshold)
-        analyzed.append((key, name, img, detections, annotated_img)) 
+            st.session_state["focus"] = None
 
-    latest_key = analyzed[0][0]
+    ordered = sorted(images, key=lambda t: order.index(t[0]), reverse=True)
     focus = st.session_state.get("focus")
-    main_key = focus if any(a[0] == focus for a in analyzed) else latest_key
-    main = next(a for a in analyzed if a[0] == main_key)
-    others = [a for a in analyzed if a[0] != main_key]
+    main_key = focus if any(t[0] == focus for t in ordered) else ordered[0][0]
+    key, name, raw_img = next(t for t in ordered if t[0] == main_key)
+    others = [t for t in ordered if t[0] != main_key]
 
-    _, name, raw_img, detections, annotated_img = main
-    
+    # Only the focused photo is analyzed, and the result is cached
+    detections, annotated_img = cached_analysis(
+        key, raw_img, clf, gate, detector, top_k, threshold, fam_min, det_threshold)
+
     st.subheader(f"Results for {name}")
-        
+
     with st.container(border=True):
         c1, c2 = st.columns([1.2, 1.3], gap="large")
-        
-        if isinstance(detections, list) and isinstance(detections[0], dict):
+        multi = isinstance(detections[0], dict)
+
+        if multi:
             c1.image(annotated_img, caption=f"{name} ({len(detections)} fish detected)")
         else:
             c1.image(raw_img, caption=name)
-            
+
         with c2:
-            if isinstance(detections, list) and isinstance(detections[0], dict):
+            if multi:
                 tabs = st.tabs([f"Fish #{d['id']}" for d in detections])
                 for tab, d in zip(tabs, detections):
                     with tab:
@@ -370,17 +393,14 @@ def main():
                 _, _, _, res, possible = detections[0]
                 show_result(res, possible, top_k)
 
-    # Previous Uploads List
     if others:
         with st.expander(f"Previous photos ({len(others)})"):
-            for key, o_name, o_img, o_dets, o_annotated in others:
+            for o_key, o_name, o_img in others:
                 c1, c2, c3 = st.columns([1, 4, 1.5])
-                c1.image(o_annotated if isinstance(o_dets, list) and isinstance(o_dets[0], dict) else o_img, width=64)
-                
-                n_fish = len(o_dets) if isinstance(o_dets, list) and isinstance(o_dets[0], dict) else 1
-                c2.write(f"**{o_name}** ({n_fish} fish)")
-                if c3.button("View", key=f"view-{key}"):
-                    st.session_state["focus"] = key
+                c1.image(o_img, width=64)
+                c2.write(f"**{o_name}**")
+                if c3.button("View", key=f"view-{o_key}"):
+                    st.session_state["focus"] = o_key
                     st.rerun()
 
 if __name__ == "__main__":

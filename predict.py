@@ -53,6 +53,59 @@ class FishClassifier:
         return {"prediction": best["species"], "confidence": best["confidence"],
                 "invasive": best["invasive"], "status": status, "top_k": top}
 
+    def predict_batch(self, images: list, top_k=3, threshold=0.5):
+        """
+        Process a list of cropped PIL Images in a single forward pass.
+        Returns a list of result dictionaries.
+        """
+        if not images:
+            return []
+
+        # 1. Apply Torchvision transforms to all images and stack into a single Batch Tensor (N, C, H, W)
+        tensors = [self.transform(img) for img in images]
+        batch_tensor = torch.stack(tensors).to(self.device)
+
+        # 2. Run single forward pass on the GPU/CPU for all fish
+        self.model.eval()
+        with torch.no_grad():
+            outputs = self.model(batch_tensor)
+            probabilities = torch.nn.functional.softmax(outputs, dim=1)
+
+        # 3. Format the batch results back into your existing dictionary structure
+        results = []
+        for i in range(len(images)):
+            probs = probabilities[i]
+            conf, pred_idx = torch.max(probs, dim=0)
+            
+            # Format top-K
+            top_probs, top_indices = torch.topk(probs, max(top_k, 3))
+            top_preds = []
+            for p, idx in zip(top_probs, top_indices):
+                species_name = self.class_names[idx.item()]
+                top_preds.append({
+                    "species": species_name,
+                    "confidence": p.item(),
+                    "invasive": is_invasive(species_name)
+                })
+
+            best_species = self.class_names[pred_idx.item()]
+            is_inv = is_invasive(best_species)
+
+            # Determine status threshold
+            if conf.item() < threshold:
+                status = "uncertain"
+            else:
+                status = "invasive" if is_inv else "ok"
+
+            results.append({
+                "status": status,
+                "prediction": best_species,
+                "confidence": conf.item(),
+                "top_k": top_preds
+            })
+
+        return results
+
 
 if __name__ == "__main__":
     if len(sys.argv) < 2:

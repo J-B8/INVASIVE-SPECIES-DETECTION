@@ -17,6 +17,7 @@ FishImgDataset/
 models/*.pth
 models/*.pt
 models/*.onnx
+weights/clip/*.pt
 
 # Generated outputs
 outputs/*

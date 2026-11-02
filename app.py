@@ -382,7 +382,6 @@ def main():
                 if c3.button("View", key=f"view-{key}"):
                     st.session_state["focus"] = key
                     st.rerun()
-<<<<<<< HEAD
             rows = [
                     {
                         "file": a[1],
@@ -397,8 +396,6 @@ def main():
                 ]
             st.download_button("Download all results (CSV)", pd.DataFrame(rows).to_csv(index=False),
                                "predictions.csv", "text/csv")
-=======
->>>>>>> review-earl-latest
 
 if __name__ == "__main__":
     main()

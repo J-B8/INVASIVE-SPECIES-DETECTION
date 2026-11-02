@@ -116,11 +116,33 @@ def find_possible_invasive(res: dict) -> list:
     return [t for t in res["top_k"]
             if t["invasive"] and t["confidence"] >= POSSIBLE_INVASIVE_MIN]
 
+VERTICAL_RATIO = 1.15   # height/width above this = treat as vertical fish
+
+def predict_best_orientation(clf, img: Image.Image, top_k: int, threshold: float):
+    """Fish are usually horizontal in training data. If the crop is tall or
+    roughly square, also try it rotated +/-90 deg and keep the most confident."""
+    w, h = img.size
+    ratio = h / max(w, 1)
+
+    if ratio > VERTICAL_RATIO:          # clearly vertical: head up or head down
+        candidates = [img.rotate(90, expand=True), img.rotate(-90, expand=True)]
+    elif ratio > 1 / VERTICAL_RATIO:    # squarish: could be either way
+        candidates = [img, img.rotate(90, expand=True), img.rotate(-90, expand=True)]
+    else:                               # clearly horizontal: no extra cost
+        candidates = [img]
+
+    best_res, best_img = None, None
+    for cand in candidates:
+        r = clf.predict(cand, top_k=top_k, threshold=threshold)
+        if best_res is None or r["confidence"] > best_res["confidence"]:
+            best_res, best_img = r, cand
+    return best_res, best_img
+
 def analyze_crop(clf, gate, img: Image.Image, top_k: int, threshold: float, fam_min: float = 0.0):
     if looks_featureless(img):
         return {"status": "blank", "top_k": []}, []
 
-    res = clf.predict(img, top_k=max(top_k, 3), threshold=threshold)
+    res, img = predict_best_orientation(clf, img, max(top_k, 3), threshold)
     sure = res["status"] != "not_fish" and res["confidence"] >= CONFIDENT_OVERRIDE
 
     if not sure:

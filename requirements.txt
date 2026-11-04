@@ -7,8 +7,5 @@ matplotlib
 Pillow
 tqdm
 streamlit>=1.30
-<<<<<<< HEAD
 transformers
-=======
-transformers
->>>>>>> review-earl-latest
+ultralytics>=8.3

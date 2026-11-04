@@ -1,37 +1,39 @@
 """Streamlit web app for multi-fish classification.
 
+Pipeline: YOLO fish detector -> CLIP fish gate -> species classifier -> invasive flag.
+
 Run:  streamlit run app.py
 """
 import hashlib
 import html
 import io
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import streamlit as st
 from PIL import Image, ImageDraw
-from transformers import pipeline
+from ultralytics import YOLO
 
 from clip_gate import FishGate
 import config
 from predict import FishClassifier
-from utils import is_invasive
 
 st.set_page_config(page_title="Invasive Fish Detector", page_icon="🐟", layout="wide")
 
+# Path to the fine-tuned single-class ("fish") YOLO weights. Override in config.py
+# with DETECTOR_PATH = Path("models/fish_detector.pt") if you prefer.
+DETECTOR_PATH = Path(getattr(config, "DETECTOR_PATH", "models/fish_detector.pt"))
+
 MAX_SIDE = 2048
 POSSIBLE_INVASIVE_MIN = 0.10
+POSSIBLE_INVASIVE_MIN_TOP1 = 0.4
 MIN_DETAIL = 2.0
 NOT_FISH_BELOW = 0.3
 CONFIDENT_OVERRIDE = 0.85
-
-TEST_METRICS = {
-    "Test accuracy": "98.24%",
-    "Top-3 accuracy": "99.53%",
-    "Invasive precision": "0.992",
-    "Invasive recall": "0.989",
-    "Invasive F1": "0.991",
-}
+DET_IOU = 0.5          # NMS IoU used by YOLO
+MAX_FISH = 10
+CACHE_LIMIT = 60
 
 CSS = """
 <style>
@@ -78,34 +80,40 @@ footer {visibility: hidden;}
 </style>
 """
 
+
+# --------------------------------------------------------------------------- models
 @st.cache_resource(show_spinner="Loading fish gate (CLIP)...")
 def load_gate():
     return FishGate()
+
 
 @st.cache_resource(show_spinner="Loading main species model...")
 def load_classifier():
     return FishClassifier()
 
-@st.cache_resource(show_spinner="Loading multi-fish object detector...")
-def load_detector():
-    return pipeline(task="zero-shot-object-detection", model="google/owlvit-base-patch32")
 
+@st.cache_resource(show_spinner="Loading fish detector (YOLO)...")
+def load_detector():
+    return YOLO(str(DETECTOR_PATH))
+
+
+# --------------------------------------------------------------------------- helpers
 def load_image(data: bytes):
     try:
         img = Image.open(io.BytesIO(data))
-        img.load()  
+        img.load()
         img = img.convert("RGB")
         img.thumbnail((MAX_SIDE, MAX_SIDE))
         return img
     except Exception:
         return None
 
+
 def looks_featureless(img: Image.Image) -> bool:
     g = np.asarray(img.convert("L").resize((128, 128)), dtype=np.float32)
     detail = np.abs(np.diff(g, axis=0)).mean() + np.abs(np.diff(g, axis=1)).mean()
     return float(detail) < MIN_DETAIL
 
-POSSIBLE_INVASIVE_MIN_TOP1 = 0.4
 
 def find_possible_invasive(res: dict) -> list:
     if res["status"] in ("invasive", "blank", "not_fish"):
@@ -114,6 +122,7 @@ def find_possible_invasive(res: dict) -> list:
         return []
     return [t for t in res["top_k"]
             if t["invasive"] and t["confidence"] >= POSSIBLE_INVASIVE_MIN]
+
 
 def analyze_crop(clf, gate, img: Image.Image, top_k: int, threshold: float, fam_min: float = 0.0):
     if looks_featureless(img):
@@ -138,89 +147,76 @@ def analyze_crop(clf, gate, img: Image.Image, top_k: int, threshold: float, fam_
 
     return res, find_possible_invasive(res)
 
-def iou(boxA, boxB):
-    xA, yA = max(boxA[0], boxB[0]), max(boxA[1], boxB[1])
-    xB, yB = min(boxA[2], boxB[2]), min(boxA[3], boxB[3])
-    interArea = max(0, xB - xA) * max(0, yB - yA)
-    boxAArea = (boxA[2] - boxA[0]) * (boxA[3] - boxA[1])
-    boxBArea = (boxB[2] - boxB[0]) * (boxB[3] - boxB[1])
-    return interArea / float(boxAArea + boxBArea - interArea + 1e-6)
 
-def detect_fish_boxes(detector, img: Image.Image, score_threshold: float = 0.15, max_fish: int = 10):
+def detect_fish_boxes(detector, img: Image.Image, conf: float = 0.25, max_fish: int = MAX_FISH):
+    """Run the single-class YOLO detector; returns [(xmin, ymin, xmax, ymax, score), ...]."""
     try:
-        raw_results = detector(img, candidate_labels=["a fish"], score_threshold=score_threshold)
-    except Exception:
+        result = detector.predict(img, conf=conf, iou=DET_IOU, max_det=max_fish, verbose=False)[0]
+    except Exception as e:
+        st.warning(f"Detector error: {e}")
         return []
 
-    sorted_res = sorted(raw_results, key=lambda x: x["score"], reverse=True)
-    boxes = []
-    for item in sorted_res:
-        b = item["box"]
-        box_tuple = (b["xmin"], b["ymin"], b["xmax"], b["ymax"])
-        if not any(iou(box_tuple, existing) > 0.35 for existing in boxes):
-            boxes.append(box_tuple)
-            if len(boxes) >= max_fish:
-                break
-    return boxes
+    boxes = result.boxes
+    if boxes is None or len(boxes) == 0:
+        return []
+    xyxy = boxes.xyxy.cpu().numpy()
+    scores = boxes.conf.cpu().numpy()
+    order = np.argsort(-scores)
+    return [(*map(float, xyxy[i]), float(scores[i])) for i in order]
+
 
 def crop_box(img: Image.Image, box, pad_pct: float = 0.08):
     w, h = img.size
-    xmin, ymin, xmax, ymax = box
-    pw = (xmax - xmin) * pad_pct
-    ph = (ymax - ymin) * pad_pct
-    crop_rect = (
-        max(0, int(xmin - pw)),
-        max(0, int(ymin - ph)),
-        min(w, int(xmax + pw)),
-        min(h, int(ymax + ph))
-    )
-    return img.crop(crop_rect)
+    xmin, ymin, xmax, ymax = box[:4]
+    pw, ph = (xmax - xmin) * pad_pct, (ymax - ymin) * pad_pct
+    rect = (max(0, int(xmin - pw)), max(0, int(ymin - ph)),
+            min(w, int(xmax + pw)), min(h, int(ymax + ph)))
+    return img.crop(rect)
+
 
 def annotate_image(img: Image.Image, detections: list) -> Image.Image:
     annotated = img.copy()
     draw = ImageDraw.Draw(annotated)
-    
-    for idx, item in enumerate(detections, 1):
-        box = item["box"]
-        status = item["res"]["status"]
+    for item in detections:
+        box = item["box"][:4]
+        res = item["res"]
+        status = res["status"]
         color = "#e5484d" if status == "invasive" else ("#f5a524" if status == "uncertain" else "#30a46c")
-        
         draw.rectangle(box, outline=color, width=5)
-        text = f"#{idx}: {item['res']['prediction']}" if status not in ("blank", "not_fish") else f"#{idx}: Unknown"
-        bbox = draw.textbbox((box[0], box[1]), text)
-        draw.rectangle([bbox[0]-3, bbox[1]-3, bbox[2]+5, bbox[3]+3], fill=color)
+        label = "Unknown" if status in ("blank", "not_fish") else res["prediction"]
+        text = f"#{item['id']}: {label}"
+        bb = draw.textbbox((box[0], box[1]), text)
+        draw.rectangle([bb[0] - 3, bb[1] - 3, bb[2] + 5, bb[3] + 3], fill=color)
         draw.text((box[0], box[1]), text, fill="#ffffff")
-        
     return annotated
 
-def analyze_full_photo(clf, gate, detector, img: Image.Image, top_k: int, threshold: float, fam_min: float = 0.0, det_threshold: float = 0.15):
-    boxes = detect_fish_boxes(detector, img, score_threshold=det_threshold)
-    
-    if not boxes:
+
+def analyze_full_photo(clf, gate, detector, img: Image.Image, top_k: int, threshold: float,
+                       fam_min: float = 0.0, det_conf: float = 0.25):
+    """Returns (detections, annotated_image). Each detection is a dict."""
+    boxes = detect_fish_boxes(detector, img, conf=det_conf)
+    detections = []
+
+    if not boxes:  # fallback: classify the whole photo
         res, possible = analyze_crop(clf, gate, img, top_k, threshold, fam_min)
         w, h = img.size
-        return [(0, (0, 0, w, h), img, res, possible)], img
+        detections.append({"id": 1, "box": (0, 0, w, h, 0.0), "crop": img, "res": res,
+                           "possible": possible, "whole_image": True})
+        return detections, img
 
-    detections = []
-    
-    for idx, box in enumerate(boxes):
-        cropped = crop_box(img, box)
-        res, possible = analyze_crop(clf, gate, cropped, top_k, threshold, fam_min)
-        detections.append({"id": idx + 1, "box": box, "crop": cropped, "res": res, "possible": possible})
-        
-    annotated_img = annotate_image(img, detections)
-    return detections, annotated_img
+    for idx, box in enumerate(boxes, 1):
+        crop = crop_box(img, box)
+        res, possible = analyze_crop(clf, gate, crop, top_k, threshold, fam_min)
+        detections.append({"id": idx, "box": box, "crop": crop, "res": res,
+                           "possible": possible, "whole_image": False})
+    return detections, annotate_image(img, detections)
 
-def one_line(res: dict, possible: list) -> str:
-    s, flag = res["status"], " (possible invasive)" if possible else ""
-    if s == "invasive": return f"⚠️ Invasive: {res['prediction']} ({res['confidence']:.0%})"
-    if s in ("blank", "not_fish"): return "📷 No fish detected"
-    if s == "uncertain": return "🤔 Not sure" + flag
-    return f"✅ {res['prediction']} ({res['confidence']:.0%})" + flag
 
+# --------------------------------------------------------------------------- UI pieces
 def card(kind: str, tag: str, name: str, sub: str) -> str:
     return (f'<div class="result-card {kind}"><div class="tag">{tag}</div>'
             f'<div class="name">{html.escape(name)}</div><div class="sub">{sub}</div></div>')
+
 
 def bars(top: list) -> str:
     rows = ""
@@ -233,12 +229,13 @@ def bars(top: list) -> str:
                  f'<div class="bar-val">{t["confidence"] * 100:.1f}%</div></div>')
     return f'<div class="bars-title">Top predictions</div>{rows}'
 
+
 def show_result(res: dict, possible: list, top_k: int):
     if res["status"] == "blank":
         st.markdown(card("blank", "📷 No fish detected", "Blank or featureless image",
                          "This region looks blank or featureless."), unsafe_allow_html=True)
         return
-        
+
     if res["status"] == "not_fish":
         st.markdown(card("blank", "📷 Not a Fish", "Invalid Object",
                          "This region does not appear to be a recognized fish."), unsafe_allow_html=True)
@@ -264,6 +261,27 @@ def show_result(res: dict, possible: list, top_k: int):
     if res.get("top_k"):
         st.markdown(bars(res["top_k"][:top_k]), unsafe_allow_html=True)
 
+
+def results_to_rows(analyzed: list) -> list:
+    """One CSV row per detected fish."""
+    rows = []
+    for _, name, _, detections, _ in analyzed:
+        for d in detections:
+            res = d["res"]
+            rows.append({
+                "file": name,
+                "fish_id": d["id"],
+                "detector_confidence": round(d["box"][4], 4),
+                "whole_image_fallback": d["whole_image"],
+                "prediction": res.get("prediction", "No fish detected"),
+                "confidence": round(res.get("confidence", 0.0), 4),
+                "status": res.get("status", "unknown"),
+                "possible_invasive": "; ".join(t["species"] for t in d["possible"]),
+            })
+    return rows
+
+
+# --------------------------------------------------------------------------- main
 def main():
     st.markdown(CSS, unsafe_allow_html=True)
     st.markdown('<div class="hero"><h1>🐟 Freshwater Multi-Fish Classifier</h1>'
@@ -273,23 +291,30 @@ def main():
     if not config.MODEL_PATH.exists():
         st.error("No trained model found. Run `python train_model.py` first.")
         st.stop()
-        
+    if not DETECTOR_PATH.exists():
+        st.error(f"No fish detector found at `{DETECTOR_PATH}`. "
+                 "Train it with `yolo detect train data=fish.yaml model=yolo11n.pt` "
+                 "and copy `best.pt` there.")
+        st.stop()
+
     clf = load_classifier()
     gate = load_gate()
     detector = load_detector()
 
     with st.sidebar:
         st.header("Settings")
-        det_threshold = st.slider("Detection Sensitivity", 0.05, 0.50, 0.15, 0.01)
+        det_conf = st.slider("Detection confidence", 0.05, 0.90, 0.25, 0.01)
         threshold = st.slider("Confidence threshold", 0.1, 0.95, config.CONFIDENCE_THRESHOLD, 0.05)
         top_k = st.slider("Top-K predictions", 1, 5, config.TOP_K)
         fam_min = 0.0
-        
-        if hasattr(clf, 'protos') and clf.protos is not None:
-            fam_min = st.slider("Fish-likeness cutoff", 0.0, 1.0, min(round(clf.familiarity_min, 2), 1.0), 0.01)
-            
+
+        if hasattr(clf, "protos") and clf.protos is not None:
+            fam_min = st.slider("Fish-likeness cutoff", 0.0, 1.0,
+                                min(round(clf.familiarity_min, 2), 1.0), 0.01)
+
         st.markdown("---")
         st.subheader("Model")
+        st.write(f"**Detector:** YOLO ({DETECTOR_PATH.name})")
         st.write(f"**Backbone:** {clf.model_name}")
         st.write(f"**Species:** {len(clf.class_names)}")
 
@@ -300,7 +325,7 @@ def main():
         img = load_image(data)
         if img is None:
             bad_files.append(name)
-        elif key not in seen_keys:  
+        elif key not in seen_keys:
             seen_keys.add(key)
             images.append((key, name, img))
 
@@ -310,12 +335,13 @@ def main():
         for f in files or []:
             data = f.getvalue()
             add_image(hashlib.md5(data).hexdigest()[:12], f.name, data)
-            
+
     with tab_cam:
         camera_on = st.checkbox("Turn on camera")
         if camera_on:
             shot = st.camera_input("Take a photo")
-            if shot: st.session_state["cam_bytes"] = shot.getvalue()
+            if shot:
+                st.session_state["cam_bytes"] = shot.getvalue()
         if st.session_state.get("cam_bytes"):
             if not camera_on and st.button("Remove captured photo"):
                 del st.session_state["cam_bytes"]
@@ -325,6 +351,9 @@ def main():
     if cam_bytes:
         add_image("cam-" + hashlib.md5(cam_bytes).hexdigest()[:12], "camera.jpg", cam_bytes)
 
+    if bad_files:
+        st.warning("Could not read: " + ", ".join(bad_files))
+
     if not images:
         st.info("Upload or capture an image to begin.")
         return
@@ -333,69 +362,65 @@ def main():
     for key, _, _ in images:
         if key not in order:
             order.append(key)
-            st.session_state["focus"] = None  
-            
+            st.session_state["focus"] = None
+
+    # Cache results so slider/tab clicks don't re-run the whole pipeline.
+    cache = st.session_state.setdefault("cache", {})
+    if len(cache) > CACHE_LIMIT:
+        cache.clear()
+
     analyzed = []
-    
     for key, name, img in sorted(images, key=lambda t: order.index(t[0]), reverse=True):
-        detections, annotated_img = analyze_full_photo(clf, gate, detector, img, top_k, threshold, fam_min, det_threshold)
-        analyzed.append((key, name, img, detections, annotated_img)) 
+        ckey = (key, round(det_conf, 2), round(threshold, 2), top_k, round(fam_min, 2))
+        if ckey not in cache:
+            with st.spinner(f"Analyzing {name}..."):
+                cache[ckey] = analyze_full_photo(clf, gate, detector, img, top_k, threshold,
+                                                 fam_min, det_conf)
+        detections, annotated_img = cache[ckey]
+        analyzed.append((key, name, img, detections, annotated_img))
 
     latest_key = analyzed[0][0]
     focus = st.session_state.get("focus")
     main_key = focus if any(a[0] == focus for a in analyzed) else latest_key
-    main = next(a for a in analyzed if a[0] == main_key)
+    main_item = next(a for a in analyzed if a[0] == main_key)
     others = [a for a in analyzed if a[0] != main_key]
 
-    _, name, raw_img, detections, annotated_img = main
-    
+    _, name, raw_img, detections, annotated_img = main_item
+    whole = detections[0]["whole_image"]
+
     st.subheader(f"Results for {name}")
-        
     with st.container(border=True):
         c1, c2 = st.columns([1.2, 1.3], gap="large")
-        
-        if isinstance(detections, list) and isinstance(detections[0], dict):
-            c1.image(annotated_img, caption=f"{name} ({len(detections)} fish detected)")
+        if whole:
+            c1.image(raw_img, caption=f"{name} (no fish box found, classified whole image)")
         else:
-            c1.image(raw_img, caption=name)
-            
+            c1.image(annotated_img, caption=f"{name} ({len(detections)} fish detected)")
+
         with c2:
-            if isinstance(detections, list) and isinstance(detections[0], dict):
+            if whole:
+                show_result(detections[0]["res"], detections[0]["possible"], top_k)
+            else:
                 tabs = st.tabs([f"Fish #{d['id']}" for d in detections])
                 for tab, d in zip(tabs, detections):
                     with tab:
                         st.image(d["crop"], width=180)
                         show_result(d["res"], d["possible"], top_k)
-            else:
-                _, _, _, res, possible = detections[0]
-                show_result(res, possible, top_k)
 
-    # Previous Uploads List
     if others:
         with st.expander(f"Previous photos ({len(others)})"):
             for key, o_name, o_img, o_dets, o_annotated in others:
                 c1, c2, c3 = st.columns([1, 4, 1.5])
-                c1.image(o_annotated if isinstance(o_dets, list) and isinstance(o_dets[0], dict) else o_img, width=64)
-                
-                n_fish = len(o_dets) if isinstance(o_dets, list) and isinstance(o_dets[0], dict) else 1
-                c2.write(f"**{o_name}** ({n_fish} fish)")
+                c1.image(o_img if o_dets[0]["whole_image"] else o_annotated, width=64)
+                n_fish = 0 if o_dets[0]["whole_image"] else len(o_dets)
+                c2.write(f"**{o_name}** ({n_fish} fish detected)")
                 if c3.button("View", key=f"view-{key}"):
                     st.session_state["focus"] = key
                     st.rerun()
-            rows = [
-                    {
-                        "file": a[1],
-                        "prediction": a[3].get("prediction", "No fish detected"),
-                        "confidence": round(a[3].get("confidence", 0.0), 4),
-                        "status": a[3].get("status", "unknown"),
-                        "possible_invasive": "; ".join(
-                            t["species"] for t in a[4]
-                        ),
-                    }
-                    for a in analyzed
-                ]
-            st.download_button("Download all results (CSV)", pd.DataFrame(rows).to_csv(index=False),
-                               "predictions.csv", "text/csv")
+
+    st.download_button("Download all results (CSV)",
+                       pd.DataFrame(results_to_rows(analyzed)).to_csv(index=False),
+                       "predictions.csv", "text/csv")
+
 
 if __name__ == "__main__":
     main()

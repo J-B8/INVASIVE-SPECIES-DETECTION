@@ -12,7 +12,9 @@ TEST_DIR = DATA_DIR / "test"
 MODELS_DIR = BASE_DIR / "models"
 OUTPUT_DIR = BASE_DIR / "outputs"
 
-MODEL_PATH = MODELS_DIR / "best_model.pth"
+MODEL_PATH = MODELS_DIR / "fish_classifier.pth"
+DETECTOR_PATH = MODELS_DIR / "yolo_fish_detector.pt"
+
 CLASS_NAMES_PATH = MODELS_DIR / "class_names.json"
 
 for _d in (MODELS_DIR, OUTPUT_DIR):

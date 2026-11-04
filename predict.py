@@ -44,7 +44,9 @@ class FishClassifier:
                for c, i in zip(conf.tolist(), idx.tolist())]
 
         best = top[0]
-        if best["confidence"] < threshold:
+        if best["species"] == "not_fish":
+            status = "not_fish"
+        elif best["confidence"] < threshold:
             status = "uncertain"
         elif best["invasive"]:
             status = "invasive"
@@ -62,7 +64,7 @@ class FishClassifier:
             return []
 
         # 1. Apply Torchvision transforms to all images and stack into a single Batch Tensor (N, C, H, W)
-        tensors = [self.transform(img) for img in images]
+        tensors = [self.tf(img) for img in images]
         batch_tensor = torch.stack(tensors).to(self.device)
 
         # 2. Run single forward pass on the GPU/CPU for all fish

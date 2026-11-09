@@ -25,6 +25,22 @@ MIN_DETAIL = 2.0
 NOT_FISH_BELOW = 0.3
 CONFIDENT_OVERRIDE = 0.85
 
+SPECIES_INFO = {
+    "Big Head Carp": "Hypophthalmichthys nobilis",
+    "Catfish": "Clarias spp.",
+    "Gold Fish": "Carassius auratus",
+    "Gourami": "Trichopodus / Osphronemus spp.",
+    "Grass Carp": "Ctenopharyngodon idella",
+    "Indian Carp": "Catla catla, Labeo rohita, Cirrhinus mrigala",
+    "Jaguar Gapote": "Parachromis managuensis",
+    "Janitor Fish": "Pterygoplichthys spp.",
+    "Knifefish": "Chitala / Notopterus spp.",
+    "Mosquito Fish": "Gambusia affinis",
+    "Pangasius": "Pangasianodon / Pangasius spp.",
+    "Silver Barb": "Barbonymus gonionotus",
+    "Silver Carp": "Hypophthalmichthys molitrix",
+    "Tilapia": "Oreochromis spp.",
+}
 CSS = """
 <style>
 .block-container {padding-top: 2rem; max-width: 1200px;}
@@ -96,13 +112,6 @@ def looks_featureless(img: Image.Image) -> bool:
 
 POSSIBLE_INVASIVE_MIN_TOP1 = 0.4
 
-def find_possible_invasive(res: dict) -> list:
-    if res["status"] in ("invasive", "blank", "not_fish"):
-        return []
-    if res["confidence"] < POSSIBLE_INVASIVE_MIN_TOP1:
-        return []
-    return [t for t in res["top_k"]
-            if t["invasive"] and t["confidence"] >= POSSIBLE_INVASIVE_MIN]
 
 VERTICAL_RATIO = 1.15   # height/width above this = treat as vertical fish
 
@@ -139,7 +148,7 @@ def analyze_crop(clf, img: Image.Image, top_k: int, threshold: float):
     if res["confidence"] < NOT_FISH_BELOW:
         res["status"] = "uncertain"
 
-    return res, find_possible_invasive(res)
+    return res, []
 
 def iou(boxA, boxB):
     xA, yA = max(boxA[0], boxB[0]), max(boxA[1], boxB[1])
@@ -301,15 +310,26 @@ def main():
         if m is None:
             st.caption("Run `python evaluate.py` to show metrics here.")
         else:
-            st.metric("Test accuracy", f"{m['test_accuracy']:.2%}")
-            st.metric("Top-3 accuracy", f"{m['top3_accuracy']:.2%}")
-            st.metric("Invasive F1", f"{m['invasive_f1']:.3f}")
-            st.caption(f"Precision {m['invasive_precision']:.3f} · "
-                       f"Recall {m['invasive_recall']:.3f}")
-            if config.MODEL_PATH.stat().st_mtime > m.get("model_mtime", 0) + 1:
+            def show(label, key, fmt):
+                if key in m:
+                    st.metric(label, fmt(m[key]))
+
+            show("Test accuracy", "test_accuracy", lambda v: f"{v:.2%}")
+            show("Top-3 accuracy", "top3_accuracy", lambda v: f"{v:.2%}")
+            show("Macro F1", "macro_f1", lambda v: f"{v:.3f}")
+            if "macro_precision" in m and "macro_recall" in m:
+                st.caption(f"Macro precision {m['macro_precision']:.3f} · "
+                           f"Macro recall {m['macro_recall']:.3f}")
+            if "model_mtime" in m and config.MODEL_PATH.stat().st_mtime > m["model_mtime"] + 1:
                 st.warning("Model is newer than these metrics. Re-run evaluate.py.")
 
-    tab_up, tab_cam = st.tabs(["📁 Upload images", "📷 Camera"])
+    tab_up, tab_cam, tab_list = st.tabs(["📁 Upload images", "📷 Camera", "📋 Species list"])
+
+    with tab_list:
+        names = sorted(n for n in clf.class_names if n.lower() != "not_fish")
+        st.caption(f"The model recognizes these {len(names)} invasive species.")
+        rows = [{"Species": n, "Scientific name": SPECIES_INFO.get(n, "-")} for n in names]
+        st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
     images, bad_files, seen_keys = [], [], set()
 
     def add_image(key: str, name: str, data: bytes):

@@ -54,26 +54,9 @@ CONFIDENCE_THRESHOLD = 0.60   # below this the app reports "uncertain"
 # IMPORTANT: this list is a starting point. Verify and edit it against official
 # sources for your study area (e.g. BFAR / DENR / Invasive Species Compendium).
 INVASIVE_SPECIES = {
-    "Janitor Fish",      # Pterygoplichthys spp. (suckermouth catfish)
-    "Jaguar Gapote",     # Parachromis managuensis
-    "Tilapia",           # Oreochromis spp.
-    "Mosquito Fish",     # Gambusia affinis
-    "Knifefish",         # Chitala / Notopterus spp.
-    "Silver Carp",       # Hypophthalmichthys molitrix
-    "Big Head Carp",     # Hypophthalmichthys nobilis
-    "Grass Carp",        # Ctenopharyngodon idella
-    "Gold Fish",         # Carassius auratus
-    "Pangasius",         # Pangasianodon / Pangasius spp.
-    "Silver Barb",       # Barbonymus gonionotus
+    "Big Head Carp", "Catfish", "Gold Fish", "Gourami", "Grass Carp",
+    "Indian Carp", "Jaguar Gapote", "Janitor Fish", "Knifefish",
+    "Mosquito Fish", "Pangasius", "Silver Barb", "Silver Carp", "Tilapia",
 }
 
-# The 31 species named in the dataset description (used for sanity checks only).
-EXPECTED_CLASSES = [
-    "Bangus", "Big Head Carp", "Black Spotted Barb", "Catfish", "Climbing Perch",
-    "Fourfinger Threadfin", "Freshwater Eel", "Glass Perchlet", "Goby", "Gold Fish",
-    "Gourami", "Grass Carp", "Green Spotted Puffer", "Indian Carp",
-    "Indo-Pacific Tarpon", "Jaguar Gapote", "Janitor Fish", "Knifefish",
-    "Long-Snouted Pipefish", "Mosquito Fish", "Mudfish", "Mullet", "Pangasius",
-    "Perch", "Scat Fish", "Silver Barb", "Silver Carp", "Silver Perch", "Snakehead",
-    "Tenpounder", "Tilapia",
-]
+EXPECTED_CLASSES = sorted(INVASIVE_SPECIES)   # replaces the old 31-name list

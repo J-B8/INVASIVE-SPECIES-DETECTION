@@ -10,7 +10,20 @@ from PIL import Image
 from torchvision import transforms
 
 import config
-from model import build_model
+import torch.nn as nn
+from torchvision import models
+
+
+def build_model(model_name: str, n_classes: int, pretrained: bool = False):
+    """EfficientNet-B0 with the same head used in train_invasive.py."""
+    if model_name != "efficientnet_b0":
+        raise ValueError(f"Unsupported model: {model_name}")
+    m = models.efficientnet_b0(weights=None)
+    in_f = m.classifier[1].in_features
+    m.classifier = nn.Sequential(nn.Dropout(0.3), nn.Linear(in_f, n_classes))
+    return m
+
+
 from utils import get_device, is_invasive
 
 

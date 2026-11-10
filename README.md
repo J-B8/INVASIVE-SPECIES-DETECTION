@@ -1,4 +1,3 @@
-
 # Deep Learning-Based Classification of Freshwater Fish Species for Invasive Species Detection
 
 A two-model pipeline for freshwater fish images: a **YOLO detector** finds every fish in a
@@ -41,6 +40,7 @@ Tenpounder) are native or not usually treated as invasive and were left out of t
 app.py                  Streamlit web app (upload / camera -> boxes, species, invasive alerts, species list)
 config.py               Paths, thresholds and the INVASIVE_SPECIES list
 train_invasive.py       One-file training: data loading, augmentation, two-phase training, test evaluation
+evaluate.py             Classifier test evaluation: metrics.json, classification report, confusion matrices
 train_yolo_scratch.py   YOLOv8n scratch-training script
 eval_yolo_scratch.py    YOLO detector test evaluation script
 audit_fish_annotations.py  FiftyOne annotation audit script
@@ -49,11 +49,12 @@ utils.py                Seed, device, name matching, JSON helpers
 FishImgDataset/         train/ val/ test/ (one folder per class)
 yolo_open_images/       YOLO-format fish detection dataset and data.yaml
 models/                 fish_classifier.pth, yolo_fish_detector.pt, class_names.json
-outputs/                metrics.json, history.json
+outputs/                metrics.json, history.json, classification_report.csv, confusion_matrix*.png
 runs/                   YOLO training and evaluation outputs
 ```
-The scripts from the earlier 31-class version (`train_model.py`, `evaluate.py`, `dataset.py`,
-`model.py`) are no longer used.
+The scripts from the earlier 31-class version (`train_model.py`, `dataset.py` and `model.py`)
+are no longer used. `evaluate.py` was rewritten for the 14-class model and reuses the data
+loading, preprocessing and model builder from `train_invasive.py`, so keep both files together.
 
 ## 1. Setup
 ```bash
@@ -61,8 +62,8 @@ python -m venv venv
 source venv/bin/activate          # Windows: venv\Scripts\activate
 pip install -r requirements.txt   # for GPU, install torch from pytorch.org first
 ```
-The app also needs `ultralytics` (YOLO) and `scikit-learn` (used by the training script), so make
-sure both are in `requirements.txt`.
+The app also needs `ultralytics` (YOLO). The training and evaluation scripts need `scikit-learn`,
+`pandas` and `matplotlib`, so make sure all four are in `requirements.txt`.
 
 ## 2. Models
 Put both files in `models/`:
@@ -152,11 +153,25 @@ The best checkpoint is saved inside the training run's `weights/` directory as
 for use by the Streamlit application, if that is the filename configured in `config.py`.
 
 ## 5. Evaluate
-`train_invasive.py` evaluates the best classifier checkpoint on the test set when training ends. It prints a
-per-class report and confusion matrix and writes `outputs/metrics.json`, which the app reads for
-its sidebar.
+**Classifier.** `train_invasive.py` evaluates the best checkpoint on the test set when training
+ends. To re-evaluate the saved model locally, for example after copying it from Colab, run:
 
-The YOLO detector can be evaluated using the held-out test split defined in
+```bash
+python evaluate.py
+```
+
+It uses the same preprocessing as the app (224x224 resize, no center crop) and writes to
+`outputs/`:
+
+- `metrics.json`: test accuracy, top-3 accuracy, macro precision / recall / F1, per-class scores
+  and the model file's timestamp. The app reads this file for its sidebar.
+- `classification_report.csv`: per-class precision, recall, F1 and support.
+- `confusion_matrix.png` and `confusion_matrix_normalized.png`: counts and per-class recall.
+
+Re-run it after any retrain so the sidebar metrics match the model. It stops with an error if the
+checkpoint's classes differ from `KEEP` in `train_invasive.py`.
+
+**Detector.** The YOLO detector can be evaluated using the held-out test split defined in
 `yolo_open_images/data.yaml`.
 
 Run the detector evaluation script:
@@ -178,15 +193,17 @@ Evaluation plots and results are saved under:
 
 | Model | Metric | Value |
 | :--- | :--- | :--- |
-| Classifier (14 classes) | Test accuracy | 99.03 |
-| Classifier (14 classes) | Top-3 accuracy | 99.57 |
+| Classifier (14 classes) | Test accuracy | 99.03% |
+| Classifier (14 classes) | Top-3 accuracy | 99.57% |
 | Classifier (14 classes) | Macro precision / recall / F1 | 0.9907 / 0.9924 / 0.9915 |
 | YOLO detector (scratch) | Precision / recall | 0.9571 / 0.8738 |
 | YOLO detector (scratch) | mAP@50 / mAP@50-95 |  0.9484 / 0.7990 |
 
-The classifier numbers come from the 14-class test set and are not comparable to the earlier
-31-class results. YOLO results should be reported only after confirming that the evaluation
-script loads the intended scratch-trained checkpoint and evaluates the test split.
+The classifier numbers come from the 14-class test set (928 images) and are not comparable to the
+earlier 31-class results. In that test set, 9 images were misclassified. The most common error was
+Grass Carp predicted as Indian Carp (3 of 238 Grass Carp images). YOLO results should be reported
+only after confirming that the evaluation script loads the intended scratch-trained checkpoint and
+evaluates the test split.
 
 ## 6. Run the app
 ```bash
@@ -218,14 +235,15 @@ native, while the African catfish is introduced.
 - The detector may miss some fish, and a missed fish never reaches the classifier. Its performance
   on freshwater field photos may differ from its performance on the detection dataset.
 - Boxes can be tight, which sometimes cuts off a tail or head.
-- Field photos differ from dataset photos. Test on your own images before relying on it.
+- The classifier's test images come from the same source dataset as its training images, so the
+  99% accuracy may not carry over to new field photos. Test on your own images before relying on it.
 
 ## Tips
 - No GPU? Train on Colab, or lower the batch size in `train_invasive.py`.
 - Windows DataLoader errors: `NUM_WORKERS` is already 0 on Windows in `train_invasive.py`; also
   set `NUM_WORKERS = 0` in `config.py` if other scripts use it.
-- Look at the confusion matrix printed after training for look-alike pairs (e.g. Silver vs Big
-  Head Carp) and collect more images for those classes.
+- Look at `outputs/confusion_matrix.png` for look-alike pairs (here, Grass Carp vs Indian Carp) and
+  collect more images for those classes.
 
 ## Credits and licenses
 - Kaggle `markdaniellampa/fish-dataset`; iNaturalist photos (check each photo's license).

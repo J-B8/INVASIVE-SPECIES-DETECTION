@@ -1,6 +1,9 @@
+torch>=2.3
+torchvision
+numpy
+pandas
+Pillow
 scikit-learn
 matplotlib
-Pillow
-tqdm
 streamlit>=1.30
 ultralytics>=8.3

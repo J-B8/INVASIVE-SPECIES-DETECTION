@@ -187,10 +187,17 @@ def annotate_image(img: Image.Image, detections: list) -> Image.Image:
     for idx, item in enumerate(detections, 1):
         box = item["box"]
         status = item["res"]["status"]
+        color = "#e5484d" if status == "invasive" else "#30a46c"
         color = "#e5484d" if status == "invasive" else ("#f5a524" if status == "uncertain" else "#30a46c")
         
         draw.rectangle(box, outline=color, width=5)
-        text = f"#{idx}: {item['res']['prediction']}" if status not in ("blank", "not_fish") else f"#{idx}: Unknown"
+        res = item["res"]
+        if status in ("blank", "not_fish"):
+            text = f"#{idx}: Unknown"
+        elif status == "uncertain":
+            text = f"#{idx}: Not invasive"
+        else:
+            text = f"#{idx}: {res['prediction']}"
         bbox = draw.textbbox((box[0], box[1]), text)
         draw.rectangle([bbox[0]-3, bbox[1]-3, bbox[2]+5, bbox[3]+3], fill=color)
         draw.text((box[0], box[1]), text, fill="#ffffff")
@@ -256,8 +263,10 @@ def show_result(res: dict, possible: list, top_k: int):
         st.markdown(card("invasive", "⚠️ Invasive species detected", res["prediction"],
                          f"Confidence {pct}"), unsafe_allow_html=True)
     elif res["status"] == "uncertain":
-        st.markdown(card("uncertain", "🤔 No confident match", "Not sure",
-                         f"Closest species is <b>{best}</b> ({pct})."), unsafe_allow_html=True)
+        st.markdown(card("ok", "✅ Not invasive", "No invasive species detected",
+                         "This fish doesn't match any of the invasive species the model knows."),
+                    unsafe_allow_html=True)
+        return
     else:
         st.markdown(card("ok", "✅ Not on the invasive list", res["prediction"],
                          f"Confidence {pct}"), unsafe_allow_html=True)

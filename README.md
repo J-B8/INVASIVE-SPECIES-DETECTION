@@ -178,11 +178,11 @@ Evaluation plots and results are saved under:
 
 | Model | Metric | Value |
 | :--- | :--- | :--- |
-| Classifier (14 classes) | Test accuracy | %99.03 |
-| Classifier (14 classes) | Top-3 accuracy | %99.57 |
-| Classifier (14 classes) | Macro precision / recall / F1 | 0.9907, 0.9924, 0.9915 |
-| YOLO detector (scratch) | Precision / recall | Pending final test evaluation |
-| YOLO detector (scratch) | mAP@50 / mAP@50-95 | Pending final test evaluation |
+| Classifier (14 classes) | Test accuracy | 99.03 |
+| Classifier (14 classes) | Top-3 accuracy | 99.57 |
+| Classifier (14 classes) | Macro precision / recall / F1 | 0.9907 / 0.9924 / 0.9915 |
+| YOLO detector (scratch) | Precision / recall | 0.9571 / 0.8738 |
+| YOLO detector (scratch) | mAP@50 / mAP@50-95 |  0.9484 / 0.7990 |
 
 The classifier numbers come from the 14-class test set and are not comparable to the earlier
 31-class results. YOLO results should be reported only after confirming that the evaluation

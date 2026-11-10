@@ -10,7 +10,20 @@ from PIL import Image
 from torchvision import transforms
 
 import config
-from model import build_model
+import torch.nn as nn
+from torchvision import models
+
+
+def build_model(model_name: str, n_classes: int, pretrained: bool = False):
+    """EfficientNet-B0 with the same head used in train_invasive.py."""
+    if model_name != "efficientnet_b0":
+        raise ValueError(f"Unsupported model: {model_name}")
+    m = models.efficientnet_b0(weights=None)
+    in_f = m.classifier[1].in_features
+    m.classifier = nn.Sequential(nn.Dropout(0.3), nn.Linear(in_f, n_classes))
+    return m
+
+
 from utils import get_device, is_invasive
 
 
@@ -44,7 +57,9 @@ class FishClassifier:
                for c, i in zip(conf.tolist(), idx.tolist())]
 
         best = top[0]
-        if best["confidence"] < threshold:
+        if best["species"] == "not_fish":
+            status = "not_fish"
+        elif best["confidence"] < threshold:
             status = "uncertain"
         elif best["invasive"]:
             status = "invasive"
@@ -62,7 +77,7 @@ class FishClassifier:
             return []
 
         # 1. Apply Torchvision transforms to all images and stack into a single Batch Tensor (N, C, H, W)
-        tensors = [self.transform(img) for img in images]
+        tensors = [self.tf(img) for img in images]
         batch_tensor = torch.stack(tensors).to(self.device)
 
         # 2. Run single forward pass on the GPU/CPU for all fish

@@ -1,0 +1,6 @@
+YOLOv8n FINAL TEST EVALUATION
+========================================
+Precision:  0.9329
+Recall:     0.8092
+mAP50:      0.8713
+mAP50-95:   0.7141

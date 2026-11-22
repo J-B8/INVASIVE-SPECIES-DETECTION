@@ -1,0 +1,9 @@
+{
+    "model": "C:\\Users\\JAKOB A. ERGINO\\Documents\\BSCS-3rd\\DA\\fish_invasive_classifier\\yolo_new\\runs\\train_yolov8n_scratch\\weights\\best.pt",
+    "dataset": "C:\\Users\\JAKOB A. ERGINO\\Documents\\BSCS-3rd\\DA\\fish_invasive_classifier\\yolo_new\\dataset\\data.yaml",
+    "split": "test",
+    "precision": 0.932900482797509,
+    "recall": 0.8091850438398316,
+    "mAP50": 0.8713451907770075,
+    "mAP50_95": 0.7141258421603367
+}

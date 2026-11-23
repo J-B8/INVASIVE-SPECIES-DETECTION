@@ -26,19 +26,36 @@ NOT_FISH_BELOW = 0.3
 CONFIDENT_OVERRIDE = 0.85
 
 SPECIES_INFO = {
+    "Bangus": "Chanos chanos",
     "Big Head Carp": "Hypophthalmichthys nobilis",
+    "Black Spotted Barb": "Barbodes binotatus",
     "Catfish": "Clarias spp.",
+    "Climbing Perch": "Anabas testudineus",
+    "Fourfinger Threadfin": "Eleutheronema tetradactylum",
+    "Freshwater Eel": "Anguilla spp.",
+    "Glass Perchlet": "Ambassis spp.",
+    "Goby": "Glossogobius spp.",
     "Gold Fish": "Carassius auratus",
     "Gourami": "Trichopodus / Osphronemus spp.",
     "Grass Carp": "Ctenopharyngodon idella",
+    "Green Spotted Puffer": "Dichotomyctere nigroviridis",
     "Indian Carp": "Catla catla, Labeo rohita, Cirrhinus mrigala",
+    "Indo-Pacific Tarpon": "Megalops cyprinoides",
     "Jaguar Gapote": "Parachromis managuensis",
     "Janitor Fish": "Pterygoplichthys spp.",
     "Knifefish": "Chitala / Notopterus spp.",
+    "Long-Snouted Pipefish": "Doryichthys spp.",
     "Mosquito Fish": "Gambusia affinis",
+    "Mudfish": "Channa striata",
+    "Mullet": "Mugil cephalus",
     "Pangasius": "Pangasianodon / Pangasius spp.",
+    "Perch": "Leiopotherapon plumbeus / Perca spp.",
+    "Scat Fish": "Scatophagus argus",
     "Silver Barb": "Barbonymus gonionotus",
     "Silver Carp": "Hypophthalmichthys molitrix",
+    "Silver Perch": "Leiopotherapon plumbeus",
+    "Snakehead": "Channa spp.",
+    "Tenpounder": "Elops machnata",
     "Tilapia": "Oreochromis spp.",
 }
 CSS = """
@@ -47,41 +64,45 @@ CSS = """
 footer {visibility: hidden;}
 
 .hero {
-    background: linear-gradient(135deg, #0ea5e9 0%, #0d9488 100%);
-    border-radius: 18px; padding: 1.6rem 1.9rem; margin-bottom: 1.3rem; color: #fff;
+    background: linear-gradient(135deg, #0284c7 0%, #0f766e 100%);
+    border-radius: 18px; padding: 1.6rem 1.9rem; margin-bottom: 1.3rem; color: #ffffff;
+    box-shadow: 0 4px 20px rgba(0, 0, 0, 0.35);
 }
-.hero h1 {margin: 0; padding: 0; font-size: 2.1rem; color: #fff;}
-.hero p {margin: .4rem 0 0; opacity: .93; font-size: 1.02rem;}
+.hero h1 {margin: 0; padding: 0; font-size: 2.1rem; color: #ffffff;}
+.hero p {margin: .4rem 0 0; opacity: .95; font-size: 1.02rem; color: #e2e8f0;}
 
 .result-card {
     border-radius: 14px; padding: 1rem 1.25rem; margin-bottom: .85rem;
-    border: 1px solid rgba(128,128,128,.25); border-left-width: 6px;
-    background: rgba(128,128,128,.08);
+    border: 1px solid rgba(255, 255, 255, 0.12); border-left-width: 6px;
+    background: rgba(30, 41, 59, 0.7);
+    color: #f8fafc;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25);
 }
-.result-card.invasive  {border-left-color: #e5484d; background: rgba(229,72,77,.12);}
-.result-card.ok        {border-left-color: #30a46c; background: rgba(48,164,108,.12);}
-.result-card.uncertain {border-left-color: #f5a524; background: rgba(245,165,36,.12);}
-.result-card.blank     {border-left-color: #8b8d98;}
-.result-card .tag  {font-size: .72rem; font-weight: 700; letter-spacing: .06em;
-                    text-transform: uppercase; opacity: .85;}
-.result-card .name {font-size: 1.65rem; font-weight: 700; line-height: 1.25; margin: .15rem 0;}
-.result-card .sub  {opacity: .88; font-size: .93rem;}
+.result-card.invasive  {border-left-color: #f43f5e; background: rgba(244, 63, 94, 0.16);}
+.result-card.ok        {border-left-color: #10b981; background: rgba(16, 185, 129, 0.16);}
+.result-card.uncertain {border-left-color: #f59e0b; background: rgba(245, 158, 11, 0.16);}
+.result-card.blank     {border-left-color: #94a3b8; background: rgba(148, 163, 184, 0.14);}
+.result-card .tag  {font-size: .74rem; font-weight: 700; letter-spacing: .06em;
+                    text-transform: uppercase; opacity: .9;}
+.result-card .name {font-size: 1.65rem; font-weight: 700; line-height: 1.25; margin: .15rem 0; color: #ffffff;}
+.result-card .sub  {opacity: .92; font-size: .93rem; color: #cbd5e1;}
 
 .bars-title {font-size: .8rem; font-weight: 700; letter-spacing: .05em;
-             text-transform: uppercase; opacity: .7; margin: .6rem 0 .2rem;}
+             text-transform: uppercase; opacity: .85; margin: .6rem 0 .2rem; color: #e2e8f0;}
 .bar-row   {display: flex; align-items: center; gap: .7rem; margin: .4rem 0; font-size: .93rem;}
-.bar-label {width: 38%; min-width: 120px;}
-.bar-track {flex: 1; height: 10px; border-radius: 6px; background: rgba(128,128,128,.22); overflow: hidden;}
-.bar-fill  {height: 100%; border-radius: 6px; background: #0ea5e9;}
-.bar-fill.inv {background: #e5484d;}
-.bar-val   {width: 3.8rem; text-align: right; font-variant-numeric: tabular-nums;}
+.bar-label {width: 38%; min-width: 120px; color: #f1f5f9;}
+.bar-track {flex: 1; height: 10px; border-radius: 6px; background: rgba(255, 255, 255, 0.14); overflow: hidden;}
+.bar-fill  {height: 100%; border-radius: 6px; background: #38bdf8;}
+.bar-fill.inv {background: #f43f5e;}
+.bar-val   {width: 3.8rem; text-align: right; font-variant-numeric: tabular-nums; color: #f1f5f9; font-weight: 600;}
 .pill {font-size: .62rem; font-weight: 700; padding: .08rem .45rem; margin-left: .35rem;
-       border-radius: 999px; background: rgba(229,72,77,.18); color: #e5484d;
+       border-radius: 999px; background: rgba(244, 63, 94, 0.25); color: #fda4af;
        text-transform: uppercase; letter-spacing: .04em;}
 
 [data-testid="stMetric"] {
-    background: rgba(128,128,128,.08); border: 1px solid rgba(128,128,128,.25);
+    background: rgba(30, 41, 59, 0.65); border: 1px solid rgba(255, 255, 255, 0.1);
     border-radius: 14px; padding: .8rem 1rem;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
 }
 </style>
 """
@@ -187,15 +208,12 @@ def annotate_image(img: Image.Image, detections: list) -> Image.Image:
     for idx, item in enumerate(detections, 1):
         box = item["box"]
         status = item["res"]["status"]
-        color = "#e5484d" if status == "invasive" else "#30a46c"
         color = "#e5484d" if status == "invasive" else ("#f5a524" if status == "uncertain" else "#30a46c")
         
         draw.rectangle(box, outline=color, width=5)
         res = item["res"]
         if status in ("blank", "not_fish"):
             text = f"#{idx}: Unknown"
-        elif status == "uncertain":
-            text = f"#{idx}: Not invasive"
         else:
             text = f"#{idx}: {res['prediction']}"
         bbox = draw.textbbox((box[0], box[1]), text)
@@ -225,11 +243,11 @@ def analyze_full_photo(clf, detector, img: Image.Image, top_k: int, threshold: f
     return detections, annotate_image(img, detections)
 
 def one_line(res: dict, possible: list) -> str:
-    s, flag = res["status"], " (possible invasive)" if possible else ""
+    s = res["status"]
     if s == "invasive": return f"⚠️ Invasive: {res['prediction']} ({res['confidence']:.0%})"
     if s in ("blank", "not_fish"): return "📷 No fish detected"
-    if s == "uncertain": return "🤔 Not sure" + flag
-    return f"✅ {res['prediction']} ({res['confidence']:.0%})" + flag
+    if s == "uncertain": return f"🤔 {res['prediction']} ({res['confidence']:.0%})"
+    return f"✅ {res['prediction']} ({res['confidence']:.0%})"
 
 def card(kind: str, tag: str, name: str, sub: str) -> str:
     return (f'<div class="result-card {kind}"><div class="tag">{tag}</div>'
@@ -259,22 +277,18 @@ def show_result(res: dict, possible: list, top_k: int):
 
     pct = f"{res['confidence']:.1%}"
     best = html.escape(res["prediction"])
+    sci_name = SPECIES_INFO.get(res["prediction"])
+    sci_sub = f"<i>({html.escape(sci_name)})</i> · " if sci_name else ""
     if res["status"] == "invasive":
         st.markdown(card("invasive", "⚠️ Invasive species detected", res["prediction"],
-                         f"Confidence {pct}"), unsafe_allow_html=True)
+                         f"{sci_sub}Confidence {pct}"), unsafe_allow_html=True)
     elif res["status"] == "uncertain":
-        st.markdown(card("ok", "✅ Not invasive", "No invasive species detected",
-                         "This fish doesn't match any of the invasive species the model knows."),
+        st.markdown(card("uncertain", "🤔 Low confidence", res["prediction"],
+                         f"{sci_sub}Best guess ({pct}) — below the confidence threshold"),
                     unsafe_allow_html=True)
-        return
     else:
-        st.markdown(card("ok", "✅ Not on the invasive list", res["prediction"],
-                         f"Confidence {pct}"), unsafe_allow_html=True)
-
-    if possible:
-        names = ", ".join(f"{html.escape(t['species'])} ({t['confidence']:.0%})" for t in possible)
-        st.markdown(card("uncertain", "🔎 Possible invasive species", "Check predictions",
-                         f"<b>{names}</b> appear among top predictions."), unsafe_allow_html=True)
+        st.markdown(card("ok", "✅ Species identified", res["prediction"],
+                         f"{sci_sub}Confidence {pct}"), unsafe_allow_html=True)
 
     if res.get("top_k"):
         st.markdown(bars(res["top_k"][:top_k]), unsafe_allow_html=True)
@@ -291,8 +305,8 @@ def load_test_metrics():
 
 def main():
     st.markdown(CSS, unsafe_allow_html=True)
-    st.markdown('<div class="hero"><h1>🐟 Freshwater Multi-Fish Classifier</h1>'
-                '<p>Deep learning multi-fish detection and species identification.</p></div>',
+    st.markdown('<div class="hero"><h1>🐟 INVASIVE SPECIES CLASSIFICATION</h1>'
+                '<p>DEEP LEARNING-BASED CLASSIFICATION OF FRESHWATER FISH SPECIES FOR INVASIVE SPECIES DETECTION</p></div>',
                 unsafe_allow_html=True)
 
     if not config.MODEL_PATH.exists() or not config.DETECTOR_PATH.exists():
@@ -312,12 +326,16 @@ def main():
         st.subheader("Model")
         st.write(f"**Backbone:** {clf.model_name}")
         n_species = sum(1 for c in clf.class_names if c.lower() != "not_fish")
-        st.write(f"**Species:** {n_species}")
+        all_catalog = sorted(set(config.CLASS_NAMES) | set(SPECIES_INFO.keys()))
+        total_species = len([s for s in all_catalog if s.lower() != "not_fish"])
+        st.write(f"**Active species:** {n_species} / {total_species}")
+        if n_species < total_species:
+            st.caption(f"ℹ️ Active model has {n_species} classes. Retrain to activate all {total_species} species.")
         st.markdown("---")
         st.subheader("Test metrics")
         m = load_test_metrics()
         if m is None:
-            st.caption("Run `python evaluate.py` to show metrics here.")
+            st.caption("Run `python classifier/train_classifier.py` to generate metrics.")
         else:
             def show(label, key, fmt):
                 if key in m:
@@ -329,15 +347,45 @@ def main():
             if "macro_precision" in m and "macro_recall" in m:
                 st.caption(f"Macro precision {m['macro_precision']:.3f} · "
                            f"Macro recall {m['macro_recall']:.3f}")
-            if "model_mtime" in m and config.MODEL_PATH.stat().st_mtime > m["model_mtime"] + 1:
-                st.warning("Model is newer than these metrics. Re-run evaluate.py.")
+            show("Invasive F1", "invasive_f1", lambda v: f"{v:.3f}")
+            if "invasive_precision" in m and "invasive_recall" in m:
+                st.caption(f"Invasive precision {m['invasive_precision']:.3f} · "
+                           f"Invasive recall {m['invasive_recall']:.3f}")
+            if "num_classes" in m:
+                st.caption(f"{m['num_classes']} classes · {m.get('test_images', '?')} test images")
+            if "epochs_run" in m:
+                st.caption(f"{m['epochs_run']} epochs · {m.get('train_minutes', '?')} min")
 
     tab_up, tab_cam, tab_list = st.tabs(["📁 Upload images", "📷 Camera", "📋 Species list"])
 
     with tab_list:
-        names = sorted(n for n in clf.class_names if n.lower() != "not_fish")
-        st.caption(f"The model recognizes these {len(names)} invasive species.")
-        rows = [{"Species": n, "Scientific name": SPECIES_INFO.get(n, "-")} for n in names]
+        all_species = sorted(set(config.CLASS_NAMES) | set(SPECIES_INFO.keys()) | set(clf.class_names))
+        names = [n for n in all_species if n.lower() != "not_fish"]
+        n_inv = sum(1 for n in names if is_invasive(n))
+        n_nat = len(names) - n_inv
+
+        st.subheader("Species Catalog")
+        st.caption(f"Comprehensive directory of **{len(names)} freshwater fish species** ({n_inv} invasive, {n_nat} native/non-invasive).")
+
+        filter_choice = st.radio(
+            "Filter list:",
+            ["All species", "⚠️ Invasive only", "✅ Native / Non-invasive only"],
+            horizontal=True
+        )
+
+        if filter_choice == "⚠️ Invasive only":
+            selected_names = [n for n in names if is_invasive(n)]
+        elif filter_choice == "✅ Native / Non-invasive only":
+            selected_names = [n for n in names if not is_invasive(n)]
+        else:
+            selected_names = names
+
+        rows = [{
+            "Species": n,
+            "Scientific name": SPECIES_INFO.get(n, "—"),
+            "Status": "⚠️ Invasive" if is_invasive(n) else "✅ Native / Non-invasive",
+            "Model Status": "🟢 Active" if n in clf.class_names else "⚪ In Catalog"
+        } for n in selected_names]
         st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
     images, bad_files, seen_keys = [], [], set()
 

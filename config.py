@@ -1,4 +1,5 @@
 """Central configuration for the Freshwater Fish / Invasive Species project."""
+import json
 from pathlib import Path
 
 # ----------------------------------------------------------------- paths
@@ -59,4 +60,10 @@ INVASIVE_SPECIES = {
     "Mosquito Fish", "Pangasius", "Silver Barb", "Silver Carp", "Tilapia",
 }
 
-EXPECTED_CLASSES = sorted(INVASIVE_SPECIES)   # replaces the old 31-name list
+# ----------------------------------------------------------------- class names
+# All species recognized by the model; loaded from the JSON that training writes.
+# Falls back to empty until the first training run.
+CLASS_NAMES = (
+    json.loads(CLASS_NAMES_PATH.read_text(encoding="utf-8"))
+    if CLASS_NAMES_PATH.exists() else []
+)

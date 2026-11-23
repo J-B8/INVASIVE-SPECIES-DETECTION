@@ -15,7 +15,7 @@ from torchvision import models
 
 
 def build_model(model_name: str, n_classes: int, pretrained: bool = False):
-    """EfficientNet-B0 with the same head used in train_invasive.py."""
+    """EfficientNet-B0 with the same head used in train_classifier.py."""
     if model_name != "efficientnet_b0":
         raise ValueError(f"Unsupported model: {model_name}")
     m = models.efficientnet_b0(weights=None)
@@ -31,13 +31,13 @@ class FishClassifier:
     def __init__(self, ckpt_path: Path = config.MODEL_PATH, device=None):
         self.device = device or get_device()
         ckpt = torch.load(ckpt_path, map_location=self.device, weights_only=True)
-        self.class_names = ckpt["class_names"]
+        self.class_names = ckpt["classes"] if "classes" in ckpt else ckpt["class_names"]
         self.model_name = ckpt["model_name"]
         self.val_acc = ckpt.get("val_acc")
         img_size = ckpt.get("img_size", config.IMG_SIZE)
 
         self.model = build_model(self.model_name, len(self.class_names), pretrained=False)
-        self.model.load_state_dict(ckpt["model_state"])
+        self.model.load_state_dict(ckpt["model"] if "model" in ckpt else ckpt["model_state"])
         self.model.to(self.device).eval()
 
         self.tf = transforms.Compose([

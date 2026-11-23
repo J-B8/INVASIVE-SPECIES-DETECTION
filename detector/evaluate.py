@@ -5,13 +5,20 @@ import json
 from ultralytics import YOLO
 
 ROOT = Path(__file__).resolve().parent
+REPO_ROOT = ROOT.parent
 
 MODEL_PATH = (
     ROOT / "runs" / "train_yolov8n_scratch" /
     "weights" / "best.pt"
 )
 
-DATA_PATH = ROOT / "dataset" / "data.yaml"
+CANDIDATE_DATA_PATHS = [
+    ROOT / "dataset" / "data.yaml",
+    ROOT / "dataset" / "data_local.yaml",
+    REPO_ROOT / "yolo_open_images" / "data.yaml",
+    REPO_ROOT / "yolo_open_images" / "data_local.yaml",
+]
+DATA_PATH = next((p for p in CANDIDATE_DATA_PATHS if p.exists()), CANDIDATE_DATA_PATHS[0])
 OUTPUT_DIR = ROOT / "evaluation"
 
 

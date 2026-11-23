@@ -1,0 +1,19 @@
+{
+  "settings_version": "0.0.8",
+  "datasets_dir": "C:\\Users\\Earl John Flores\\Desktop\\datasets",
+  "weights_dir": "C:\\Users\\Earl John Flores\\Desktop\\freshwater-fish-classifier\\weights",
+  "runs_dir": "C:\\Users\\Earl John Flores\\Desktop\\freshwater-fish-classifier\\runs",
+  "uuid": "e2b42c294364a43308e13c431c5b39121770d3401a9e25aa80702f13653a138d",
+  "sync": true,
+  "api_key": "",
+  "openai_api_key": "",
+  "clearml": true,
+  "comet": true,
+  "dvc": true,
+  "mlflow": true,
+  "raytune": true,
+  "tensorboard": false,
+  "wandb": false,
+  "vscode_msg": true,
+  "openvino_msg": true
+}

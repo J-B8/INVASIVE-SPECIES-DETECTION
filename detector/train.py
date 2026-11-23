@@ -3,7 +3,16 @@ from pathlib import Path
 from ultralytics import YOLO
 
 ROOT = Path(__file__).resolve().parent
-DATA_PATH = ROOT / "dataset" / "data_local.yaml"
+REPO_ROOT = ROOT.parent
+
+# Check potential dataset config locations
+CANDIDATE_DATA_PATHS = [
+    ROOT / "dataset" / "data_local.yaml",
+    ROOT / "dataset" / "data.yaml",
+    REPO_ROOT / "yolo_open_images" / "data.yaml",
+    REPO_ROOT / "yolo_open_images" / "data_local.yaml",
+]
+DATA_PATH = next((p for p in CANDIDATE_DATA_PATHS if p.exists()), CANDIDATE_DATA_PATHS[0])
 
 
 def main():

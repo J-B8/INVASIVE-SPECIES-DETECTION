@@ -1,11 +1,11 @@
 """Freshwater fish classifier: EfficientNet-B0 transfer learning + full evaluation.
-Run:  python classifier/train_classifier.py
+Run from the repo root:  python classifier/train_classifier.py [path/to/FishImgDataset]
 """
-import os, json, time, torch, torch.nn as nn, numpy as np, pandas as pd
-from pathlib import Path
+import os, sys, json, time, torch, torch.nn as nn, numpy as np, pandas as pd
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+from pathlib import Path
 from PIL import Image
 from torch.utils.data import DataLoader
 from torchvision import datasets, transforms, models
@@ -13,18 +13,17 @@ from sklearn.metrics import (accuracy_score, classification_report, confusion_ma
                              ConfusionMatrixDisplay, precision_recall_fscore_support)
 
 # ---------------- 1. SETTINGS ----------------
-ROOT = Path(__file__).resolve().parent.parent
-DATA_DIR = ROOT / "FishImgDataset"             # contains train/ val/ test/, one folder per species
-MODELS_DIR = ROOT / "models"
-OUTPUTS_DIR = ROOT / "outputs"
-
-IMG, BATCH, EPOCHS, LR, PATIENCE, WORKERS = 224, 32, 25, 3e-4, 5, (0 if os.name == "nt" else 2)
+ROOT = Path(__file__).resolve().parent.parent                       # repo root (this file is in classifier/)
+DATA = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else ROOT / "FishImgDataset"   # train/ val/ test/
+os.chdir(ROOT)                                                      # models/ and outputs/ always go to the repo root
+IMG, BATCH, EPOCHS, LR, PATIENCE = 224, 32, 25, 3e-4, 5
+WORKERS = 0 if os.name == "nt" else 2                               # Windows needs 0
 INVASIVE = {"Big Head Carp", "Catfish", "Gold Fish", "Gourami", "Grass Carp", "Indian Carp",
             "Jaguar Gapote", "Janitor Fish", "Knifefish", "Mosquito Fish", "Pangasius",
             "Silver Barb", "Silver Carp", "Tilapia"}
 device = "cuda" if torch.cuda.is_available() else "cpu"
-MODELS_DIR.mkdir(parents=True, exist_ok=True)
-OUTPUTS_DIR.mkdir(parents=True, exist_ok=True)
+os.makedirs("models", exist_ok=True)
+os.makedirs("outputs", exist_ok=True)
 
 # ---------------- 2. DATA + PREPROCESSING ----------------
 def is_valid(path):                           # cleaning: skip corrupted / unreadable images
@@ -44,29 +43,28 @@ train_tf = transforms.Compose([
     transforms.GaussianBlur(3, sigma=(0.1, 1.5)),
     transforms.ToTensor(), norm,
     transforms.RandomErasing(p=0.25)])
-
 eval_tf = transforms.Compose([transforms.Resize((IMG, IMG)), transforms.ToTensor(), norm])
 
-sets = {s: datasets.ImageFolder(str(DATA_DIR / s), train_tf if s == "train" else eval_tf,
+sets = {s: datasets.ImageFolder(f"{DATA}/{s}", train_tf if s == "train" else eval_tf,
                                 is_valid_file=is_valid) for s in ["train", "val", "test"]}
 loaders = {s: DataLoader(d, BATCH, shuffle=(s == "train"), num_workers=WORKERS) for s, d in sets.items()}
 classes = sets["train"].classes                # label encoding: folder name -> class index
 assert INVASIVE <= set(classes), f"Not in dataset: {INVASIVE - set(classes)}"
-json.dump(classes, open(MODELS_DIR / "class_names.json", "w"), indent=2)
+json.dump(classes, open("models/class_names.json", "w"), indent=2)
 
 # dataset statistics (for the Dataset Presentation part of the demo)
 summary = pd.DataFrame({s: np.bincount(d.targets, minlength=len(classes)) for s, d in sets.items()}, index=classes)
 summary["total"] = summary.sum(axis=1)
-summary.to_csv(OUTPUTS_DIR / "dataset_summary.csv")
+summary.to_csv("outputs/dataset_summary.csv")
 print(f"{len(classes)} classes | images: " + ", ".join(f"{s}={len(d)}" for s, d in sets.items()))
 summary.drop(columns="total").plot.bar(stacked=True, figsize=(14, 5), title="Images per species")
-plt.tight_layout(); plt.savefig(OUTPUTS_DIR / "class_distribution.png", dpi=150); plt.close()
+plt.tight_layout(); plt.savefig("outputs/class_distribution.png", dpi=150); plt.close()
 
 fig, axes = plt.subplots(3, 6, figsize=(14, 7))   # sample images
 for ax, i in zip(axes.flat, np.random.choice(len(sets["train"]), 18, replace=False)):
     path, label = sets["train"].samples[i]
     ax.imshow(Image.open(path)); ax.set_title(classes[label], fontsize=8); ax.axis("off")
-plt.tight_layout(); plt.savefig(OUTPUTS_DIR / "sample_images.png", dpi=150); plt.close()
+plt.tight_layout(); plt.savefig("outputs/sample_images.png", dpi=150); plt.close()
 
 # ---------------- 3. MODEL ----------------
 model = models.efficientnet_b0(weights="DEFAULT")                      # pretrained on ImageNet
@@ -106,22 +104,22 @@ for ep in range(1, EPOCHS + 1):
     if va > best:                              # keep the best model, stop if no improvement
         best, wait = va, 0
         torch.save({"model": model.state_dict(), "classes": classes,
-                    "model_name": "efficientnet_b0", "img_size": IMG}, MODELS_DIR / "fish_classifier.pth")
+                    "model_name": "efficientnet_b0", "img_size": IMG}, "models/fish_classifier.pth")
     else:
         wait += 1
         if wait >= PATIENCE:
             print("Early stopping"); break
 train_minutes = (time.time() - start) / 60
-json.dump(history, open(OUTPUTS_DIR / "history.json", "w"), indent=2)
+json.dump(history, open("outputs/history.json", "w"), indent=2)
 
 h = pd.DataFrame(history)                      # training curves
 fig, ax = plt.subplots(1, 2, figsize=(12, 4))
 h.plot(x="epoch", y=["train_loss", "val_loss"], ax=ax[0], title="Loss")
 h.plot(x="epoch", y=["train_acc", "val_acc"], ax=ax[1], title="Accuracy")
-plt.tight_layout(); plt.savefig(OUTPUTS_DIR / "training_curves.png", dpi=150); plt.close()
+plt.tight_layout(); plt.savefig("outputs/training_curves.png", dpi=150); plt.close()
 
 # ---------------- 5. EVALUATION ON THE TEST SET ----------------
-model.load_state_dict(torch.load(MODELS_DIR / "fish_classifier.pth", map_location=device)["model"])
+model.load_state_dict(torch.load("models/fish_classifier.pth", map_location=device)["model"])
 _, acc, top3, y, p = run("test")
 mp, mr, mf1, _ = precision_recall_fscore_support(y, p, average="macro", zero_division=0)
 
@@ -132,15 +130,15 @@ metrics = dict(test_accuracy=acc, top3_accuracy=top3, macro_precision=mp, macro_
                invasive_precision=ip, invasive_recall=ir, invasive_f1=if1,
                best_val_accuracy=best, epochs_run=len(history), train_minutes=round(train_minutes, 1),
                num_classes=len(classes), test_images=len(y))
-json.dump(metrics, open(OUTPUTS_DIR / "metrics.json", "w"), indent=2)
+json.dump(metrics, open("outputs/metrics.json", "w"), indent=2)
 pd.DataFrame(classification_report(y, p, target_names=classes, output_dict=True, zero_division=0)
-             ).T.to_csv(OUTPUTS_DIR / "classification_report.csv")
+             ).T.to_csv("outputs/classification_report.csv")
 
 for name, mode in [("confusion_matrix", None), ("confusion_matrix_normalized", "true")]:
     fig, ax = plt.subplots(figsize=(14, 12))
     ConfusionMatrixDisplay.from_predictions(y, p, display_labels=classes, normalize=mode, ax=ax,
                                             xticks_rotation=90, colorbar=False, include_values=False)
-    plt.tight_layout(); plt.savefig(OUTPUTS_DIR / f"{name}.png", dpi=150); plt.close()
+    plt.tight_layout(); plt.savefig(f"outputs/{name}.png", dpi=150); plt.close()
 
 cm = confusion_matrix(y, p); np.fill_diagonal(cm, 0)         # most common mistakes
 print("\nMost confused species:")

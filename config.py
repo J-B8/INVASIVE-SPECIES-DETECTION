@@ -4,19 +4,24 @@ from pathlib import Path
 
 # ----------------------------------------------------------------- paths
 BASE_DIR = Path(__file__).resolve().parent
-DATA_DIR = BASE_DIR / "FishImgDataset"
+DATA_DIR = (BASE_DIR / "FishImgDataset_clean") if (BASE_DIR / "FishImgDataset_clean").exists() else (BASE_DIR / "FishImgDataset")
 
 TRAIN_DIR = DATA_DIR / "train"
 VAL_DIR = DATA_DIR / "val"
 TEST_DIR = DATA_DIR / "test"
 
 MODELS_DIR = BASE_DIR / "models"
-OUTPUT_DIR = BASE_DIR / "outputs"
+OUTPUT_DIR = (BASE_DIR / "classifier" / "outputs") if (BASE_DIR / "classifier" / "outputs").exists() else (BASE_DIR / "outputs")
 
 MODEL_PATH = MODELS_DIR / "fish_classifier.pth"
-DETECTOR_PATH = MODELS_DIR / "yolo_fish_detector.pt"
+if not MODEL_PATH.exists() and (BASE_DIR / "classifier" / "models" / "fish_classifier.pth").exists():
+    MODEL_PATH = BASE_DIR / "classifier" / "models" / "fish_classifier.pth"
+
+DETECTOR_PATH = BASE_DIR / "detector" / "models" / "yolo_fish_detector.pt"
 
 CLASS_NAMES_PATH = MODELS_DIR / "class_names.json"
+if not CLASS_NAMES_PATH.exists() and (BASE_DIR / "classifier" / "models" / "class_names.json").exists():
+    CLASS_NAMES_PATH = BASE_DIR / "classifier" / "models" / "class_names.json"
 
 for _d in (MODELS_DIR, OUTPUT_DIR):
     _d.mkdir(parents=True, exist_ok=True)

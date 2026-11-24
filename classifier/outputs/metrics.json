@@ -1,0 +1,12 @@
+{
+  "test_accuracy": 0.9712643678160919,
+  "top3_accuracy": 0.9893267651888341,
+  "macro_precision": 0.9676751118096868,
+  "macro_recall": 0.9679515214725317,
+  "macro_f1": 0.9659693122676749,
+  "invasive_precision": 0.9876160990712074,
+  "invasive_recall": 0.9984350547730829,
+  "invasive_f1": 0.9929961089494164,
+  "num_classes": 31,
+  "test_images": 1218
+}

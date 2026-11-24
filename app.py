@@ -7,6 +7,7 @@ import html
 import io
 import json
 
+import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import streamlit as st
@@ -14,6 +15,7 @@ from PIL import Image, ImageDraw
 from ultralytics import YOLO
 
 import config
+from fish_info import FISH_INFO, SOURCES, get_info
 from predict import FishClassifier
 from utils import is_invasive
 
@@ -298,10 +300,18 @@ def cached_analysis(key, _img, _clf, _detector, top_k, threshold, det_threshold)
     return analyze_full_photo(_clf, _detector, _img, top_k, threshold, det_threshold)
 
 def load_test_metrics():
-    try:
-        return json.loads((config.OUTPUT_DIR / "metrics.json").read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        return None
+    candidates = [
+        config.OUTPUT_DIR / "metrics.json",
+        config.BASE_DIR / "classifier" / "outputs" / "metrics.json",
+        config.BASE_DIR / "outputs" / "metrics.json",
+    ]
+    for p in candidates:
+        if p.exists():
+            try:
+                return json.loads(p.read_text(encoding="utf-8"))
+            except Exception:
+                pass
+    return None
 
 def main():
     st.markdown(CSS, unsafe_allow_html=True)
@@ -384,7 +394,6 @@ def main():
             "Species": n,
             "Scientific name": SPECIES_INFO.get(n, "—"),
             "Status": "⚠️ Invasive" if is_invasive(n) else "✅ Native / Non-invasive",
-            "Model Status": "🟢 Active" if n in clf.class_names else "⚪ In Catalog"
         } for n in selected_names]
         st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
     images, bad_files, seen_keys = [], [], set()
@@ -450,15 +459,61 @@ def main():
             c1.image(raw_img, caption=name)
 
         with c2:
+            # --- Detection summary ---
+            if multi:
+                valid = [d for d in detections if d["res"]["status"] not in ("blank", "not_fish")]
+            else:
+                _, _, _, _res, _ = detections[0]
+                valid = [] if _res["status"] in ("blank", "not_fish") else [{"res": _res}]
+            if valid:
+                unique_sp = {d["res"]["prediction"] for d in valid}
+                n_invasive = sum(1 for d in valid if d["res"]["status"] == "invasive")
+                top_det = max(valid, key=lambda x: x["res"]["confidence"])
+                sm1, sm2, sm3, sm4 = st.columns(4)
+                sm1.metric("Fish detected", len(valid))
+                sm2.metric("Unique species", len(unique_sp))
+                sm3.metric("Invasive", n_invasive)
+                sm4.metric("Top species", f"{top_det['res']['prediction']} ({top_det['res']['confidence']:.0%})")
+
             if multi:
                 tabs = st.tabs([f"Fish #{d['id']}" for d in detections])
                 for tab, d in zip(tabs, detections):
                     with tab:
                         st.image(d["crop"], width=180)
                         show_result(d["res"], d["possible"], top_k)
+                        # --- Species info card ---
+                        if d["res"]["status"] not in ("blank", "not_fish"):
+                            sp = d["res"]["prediction"]
+                            info = get_info(sp)
+                            inv_badge = " 🚨 Invasive" if is_invasive(sp) else ""
+                            with st.expander(f"ℹ️ About {sp}{inv_badge}"):
+                                ca, cb = st.columns(2)
+                                ca.write(f"**Scientific name:** *{info['scientific_name']}*")
+                                ca.write(f"**Common names:** {info['common_names']}")
+                                ca.write(f"**Habitat:** {info['habitat']}")
+                                cb.write(f"**Size:** {info['size']}")
+                                cb.write(f"**Diet:** {info['diet']}")
+                                cb.write(f"**Status:** {info['status']}")
+                                if info.get("notes"):
+                                    st.caption(f"📝 {info['notes']}")
             else:
                 _, _, _, res, possible = detections[0]
                 show_result(res, possible, top_k)
+                # --- Species info card (single fish / no-box fallback) ---
+                if res["status"] not in ("blank", "not_fish"):
+                    sp = res["prediction"]
+                    info = get_info(sp)
+                    inv_badge = " 🚨 Invasive" if is_invasive(sp) else ""
+                    with st.expander(f"ℹ️ About {sp}{inv_badge}"):
+                        ca, cb = st.columns(2)
+                        ca.write(f"**Scientific name:** *{info['scientific_name']}*")
+                        ca.write(f"**Common names:** {info['common_names']}")
+                        ca.write(f"**Habitat:** {info['habitat']}")
+                        cb.write(f"**Size:** {info['size']}")
+                        cb.write(f"**Diet:** {info['diet']}")
+                        cb.write(f"**Status:** {info['status']}")
+                        if info.get("notes"):
+                            st.caption(f"📝 {info['notes']}")
 
     if others:
         with st.expander(f"Previous photos ({len(others)})"):
@@ -469,6 +524,62 @@ def main():
                 if c3.button("View", key=f"view-{o_key}"):
                     st.session_state["focus"] = o_key
                     st.rerun()
+
+    # --- Overall summary across ALL uploaded photos ---
+    st.markdown("---")
+    st.subheader("📊 Overall Summary")
+
+    all_results = []
+    for k, _, im in images:
+        dets, _ = cached_analysis(k, im, clf, detector, top_k, threshold, det_threshold)
+        for d in dets:
+            res = d["res"] if isinstance(d, dict) else d[3]
+            if res["status"] not in ("blank", "not_fish"):
+                all_results.append(res)
+
+    if not all_results:
+        st.info("No fish detected across uploaded photos.")
+    else:
+        g1, g2, g3 = st.columns(3)
+        g1.metric("Total fish detected", len(all_results))
+        g2.metric("Unique species", len({r["prediction"] for r in all_results}))
+        g3.metric("Invasive detections", sum(1 for r in all_results if r["status"] == "invasive"))
+
+        # Build counts split by invasive / native
+        inv_counts, nat_counts = {}, {}
+        for r in all_results:
+            sp = r["prediction"]
+            if is_invasive(sp):
+                inv_counts[sp] = inv_counts.get(sp, 0) + 1
+            else:
+                nat_counts[sp] = nat_counts.get(sp, 0) + 1
+
+        all_sp = sorted(set(inv_counts) | set(nat_counts),
+                        key=lambda s: (inv_counts.get(s, 0) + nat_counts.get(s, 0)))
+        inv_vals = [inv_counts.get(s, 0) for s in all_sp]
+        nat_vals = [nat_counts.get(s, 0) for s in all_sp]
+        y = list(range(len(all_sp)))
+
+        fig, ax = plt.subplots(figsize=(8, max(3, len(all_sp) * 0.42)))
+        fig.patch.set_facecolor("#0f172a")
+        ax.set_facecolor("#1e293b")
+        ax.barh(y, nat_vals, color="#10b981", label="Native")
+        ax.barh(y, inv_vals, left=nat_vals, color="#f43f5e", label="Invasive")
+        ax.set_yticks(y)
+        ax.set_yticklabels(all_sp, color="#f1f5f9", fontsize=9)
+        ax.tick_params(axis="x", colors="#94a3b8")
+        ax.xaxis.set_major_locator(plt.MaxNLocator(integer=True))
+        ax.set_xlabel("Detections", color="#94a3b8", fontsize=9)
+        for spine in ax.spines.values():
+            spine.set_edgecolor("#334155")
+        ax.legend(facecolor="#1e293b", edgecolor="#334155", labelcolor="#f1f5f9", fontsize=9)
+        fig.tight_layout()
+        st.pyplot(fig, use_container_width=True)
+        plt.close(fig)
+        st.caption("Each bar = number of detections per species across all uploaded photos.")
+
+    st.markdown("---")
+    st.caption("**Sources:** " + " · ".join(SOURCES))
 
 if __name__ == "__main__":
     main()

@@ -1,14 +1,13 @@
 """Evaluate the saved fish classifier on the test set.
 
-Run:
-    python classifier/evaluate.py
+Run from the repo root:
+    python classifier/evaluate.py [dataset_dir]
 
-Loads models/fish_classifier.pth and evaluates on FishImgDataset/test/.
-Produces:
-    outputs/metrics.json
-    outputs/classification_report.csv
-    outputs/confusion_matrix.png
-    outputs/confusion_matrix_normalized.png
+dataset_dir must contain a test/ folder. If omitted, FishImgDataset_clean/ is used when it exists,
+otherwise config.TEST_DIR (the original dataset, which has duplicate photos across splits).
+
+Loads models/fish_classifier.pth and writes to outputs/:
+    metrics.json, classification_report.csv, confusion_matrix.png, confusion_matrix_normalized.png
 """
 import json
 import os
@@ -43,9 +42,9 @@ def is_valid(path):
         return False
 
 def build_model(n_classes: int):
+    # Same layout as train_classifier.py: EfficientNet-B0 with a new final layer.
     m = models.efficientnet_b0(weights=None)
-    in_f = m.classifier[1].in_features
-    m.classifier = nn.Sequential(nn.Dropout(0.3), nn.Linear(in_f, n_classes))
+    m.classifier[1] = nn.Linear(m.classifier[1].in_features, n_classes)
     return m
 
 def main():
@@ -74,13 +73,25 @@ def main():
         norm
     ])
 
-    test_dir = config.TEST_DIR
+    # Which test set? Command-line path > clean dataset > original dataset.
+    if len(sys.argv) > 1:
+        test_dir = Path(sys.argv[1]).resolve() / "test"
+    elif (ROOT / "FishImgDataset_clean" / "test").exists():
+        test_dir = ROOT / "FishImgDataset_clean" / "test"
+    else:
+        test_dir = config.TEST_DIR
+        print("WARNING: using the original dataset, which has duplicate photos across splits.")
     if not test_dir.exists():
         raise SystemExit(f"Test directory not found: {test_dir}")
+    print(f"Test set: {test_dir}")
 
     test_ds = datasets.ImageFolder(str(test_dir), transform=eval_tf, is_valid_file=is_valid)
     if len(test_ds) == 0:
         raise SystemExit(f"No test images found in {test_dir}")
+    # The model's output index must mean the same species as the folder index.
+    if test_ds.classes != list(classes):
+        raise SystemExit("Class folders in the test set do not match the model's classes "
+                         "(different species or a different order).")
 
     workers = 0 if os.name == "nt" else 2
     loader = DataLoader(test_ds, batch_size=config.BATCH_SIZE, shuffle=False, num_workers=workers)
@@ -102,12 +113,20 @@ def main():
 
     mp, mr, mf1, _ = precision_recall_fscore_support(y, p, average="macro", zero_division=0)
     is_inv = np.array([c in config.INVASIVE_SPECIES for c in classes])
+    print(f"Invasive classes found in the model: {is_inv.sum()} of {len(classes)}")   # should be 14
     ip, ir, if1, _ = precision_recall_fscore_support(is_inv[y], is_inv[p], average="binary", zero_division=0)
 
     print(f"Test Accuracy:  {acc:.4f}")
     print(f"Top-3 Accuracy: {top3:.4f}")
     print(f"Macro F1:       {mf1:.4f}")
     print(f"Invasive F1:    {if1:.4f}")
+
+    # Training details (best val accuracy, epochs, minutes) are not in the checkpoint,
+    # so keep them from the metrics.json written by train_classifier.py instead of erasing them.
+    OUT_DIR = ROOT / "classifier" / "outputs"
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    metrics_path = OUT_DIR / "metrics.json"
+    old = json.load(open(metrics_path, encoding="utf-8")) if metrics_path.exists() else {}
 
     metrics = dict(
         test_accuracy=acc,
@@ -118,20 +137,19 @@ def main():
         invasive_precision=ip,
         invasive_recall=ir,
         invasive_f1=if1,
-        best_val_accuracy=ckpt.get("val_acc", acc),
-        epochs_run=ckpt.get("epochs_run", None),
-        train_minutes=ckpt.get("train_minutes", None),
+        best_val_accuracy=old.get("best_val_accuracy", ckpt.get("val_acc")),
+        epochs_run=old.get("epochs_run", ckpt.get("epochs_run")),
+        train_minutes=old.get("train_minutes", ckpt.get("train_minutes")),
         num_classes=len(classes),
         test_images=len(y)
     )
 
-    config.OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-    with open(config.OUTPUT_DIR / "metrics.json", "w", encoding="utf-8") as f:
+    with open(metrics_path, "w", encoding="utf-8") as f:
         json.dump(metrics, f, indent=2)
 
     pd.DataFrame(
         classification_report(y, p, target_names=classes, output_dict=True, zero_division=0)
-    ).T.to_csv(config.OUTPUT_DIR / "classification_report.csv")
+    ).T.to_csv(OUT_DIR / "classification_report.csv")
 
     for name, mode in [("confusion_matrix", None), ("confusion_matrix_normalized", "true")]:
         fig, ax = plt.subplots(figsize=(14, 12))
@@ -140,10 +158,16 @@ def main():
             xticks_rotation=90, colorbar=False, include_values=False
         )
         plt.tight_layout()
-        plt.savefig(config.OUTPUT_DIR / f"{name}.png", dpi=150)
+        plt.savefig(OUT_DIR / f"{name}.png", dpi=150)
         plt.close()
 
-    print(f"\nSaved evaluation outputs to {config.OUTPUT_DIR}")
+    cm = confusion_matrix(y, p)
+    np.fill_diagonal(cm, 0)                                   # most common mistakes
+    print("\nMost confused species:")
+    for i, j in zip(*np.unravel_index(np.argsort(cm, axis=None)[::-1][:5], cm.shape)):
+        print(f"  {classes[i]} -> predicted as {classes[j]}: {cm[i, j]} images")
+
+    print(f"\nSaved evaluation outputs to {OUT_DIR}")
 
 if __name__ == "__main__":
     main()

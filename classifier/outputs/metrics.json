@@ -7,6 +7,9 @@
   "invasive_precision": 0.9876160990712074,
   "invasive_recall": 0.9984350547730829,
   "invasive_f1": 0.9929961089494164,
+  "best_val_accuracy": null,
+  "epochs_run": null,
+  "train_minutes": null,
   "num_classes": 31,
   "test_images": 1218
 }

@@ -1,15 +1,15 @@
 {
-  "test_accuracy": 0.9712643678160919,
-  "top3_accuracy": 0.9893267651888341,
-  "macro_precision": 0.9676751118096868,
-  "macro_recall": 0.9679515214725317,
-  "macro_f1": 0.9659693122676749,
-  "invasive_precision": 0.9876160990712074,
-  "invasive_recall": 0.9984350547730829,
-  "invasive_f1": 0.9929961089494164,
+  "test_accuracy": 0.9288025889967637,
+  "top3_accuracy": 0.9805825242718447,
+  "macro_precision": 0.9238265211126107,
+  "macro_recall": 0.9221805079708126,
+  "macro_f1": 0.9204774290472962,
+  "invasive_precision": 0.9672131147540983,
+  "invasive_recall": 0.9878234398782344,
+  "invasive_f1": 0.9774096385542169,
   "best_val_accuracy": null,
   "epochs_run": null,
   "train_minutes": null,
   "num_classes": 31,
-  "test_images": 1218
+  "test_images": 1236
 }

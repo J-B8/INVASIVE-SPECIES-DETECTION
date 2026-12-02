@@ -51,6 +51,25 @@ Mudfish, Mullet, Perch, Scat Fish, Silver Perch, Snakehead, Tenpounder.
 
 ---
 
+## Dataset and splits
+
+The classifier uses the Cabuyao Port Fish Image Dataset on Kaggle
+(`markdaniellampa/fishspecies-augmented-v3`, 31 species). The original train/val/test folders
+shared the same photos (identical, mirrored, and rotated copies), which inflated early results,
+so the splits were rebuilt with `make_clean_split.py`:
+
+1. Each image is fingerprinted with a mirror-invariant perceptual hash and grouped by its
+   Roboflow source name.
+2. One image is kept per group. Groups whose copies sat under different species would be
+   dropped (none were found).
+3. Each species is re-split 70 / 15 / 15 with seed 42.
+
+Result: 13,452 files → **8,234 unique photos** (5,762 train / 1,236 val / 1,236 test);
+5,218 duplicates removed. The classes are imbalanced (Grass Carp has 721 training images,
+Green Spotted Puffer 67), which is handled with class weights.
+
+---
+
 ## Project structure
 ```
 app.py                   Streamlit web app (upload / camera → detection + classification)
@@ -58,6 +77,7 @@ config.py                Paths, thresholds, INVASIVE_SPECIES set, class-name loa
 predict.py               Classifier inference wrapper (also a CLI: python predict.py fish.jpg)
 fish_info.py             Species details lookup table (scientific name, habitat, diet, etc.)
 utils.py                 Seed, device, name matching, JSON helpers
+make_clean_split.py      Rebuilds deduplicated train/val/test splits (see Dataset and splits)
 requirements.txt         Python dependencies
 packages.txt             System packages for Streamlit Cloud
 README.md                This file
@@ -119,6 +139,11 @@ Reads images from `FishImgDataset_clean/train/`, validates on `val/`. Outputs:
 - `classifier/outputs/confusion_matrix.png`, `confusion_matrix_normalized.png`,
   `training_curves.png`, `dataset_summary.csv`, `class_distribution.png`, `sample_images.png`
 
+Training setup: EfficientNet-B0 pre-trained on ImageNet with a 31-output last layer, trained end
+to end at 224 × 224, batch size 32. AdamW (learning rate 3e-4, weight decay 1e-4), cosine
+schedule, cross-entropy with label smoothing 0.1 and class weights. Early stopping with patience 5
+(maximum 25 epochs); the checkpoint with the best validation accuracy is kept.
+
 Google Colab:
 ```python
 %cd /content/freshwater-fish-classifier
@@ -173,34 +198,51 @@ Invasive status is region-dependent.
 
 ## Results
 
+Species classifier, evaluated on the deduplicated `FishImgDataset_clean/test/` set
+(held out, never seen during training). Best checkpoint: epoch 12 of 17 (early stopping).
+
 | Metric | Value |
 |---|---|
-| Test accuracy | **97.13 %** |
-| Top-3 accuracy | **98.93 %** |
-| Macro F1 | **0.966** |
-| Macro precision | 0.968 |
-| Macro recall | 0.968 |
-| Invasive F1 | **0.993** |
-| Invasive precision | 0.988 |
-| Invasive recall | 0.998 |
+| Test accuracy | **92.80 %** |
+| Top-3 accuracy | **98.06 %** |
+| Macro F1 | **0.916** |
+| Macro precision | 0.923 |
+| Macro recall | 0.917 |
+| Invasive F1 | **0.969** |
+| Invasive precision | 0.960 |
+| Invasive recall | 0.979 |
+| Best validation accuracy | 92.96 % |
 | Classes | 31 |
-| Test images | 1 218 |
+| Test images | 1,236 |
 
-Evaluated on `FishImgDataset_clean/test/` (held-out set, never seen during training).
+Invasive vs. non-invasive is scored with invasive as the positive class: 14 of the 657 invasive
+test images were missed, and 27 non-invasive images were flagged as invasive. The weakest classes
+are Mudfish (F1 0.700), Tenpounder (F1 0.759, recall 0.629), and Bangus (F1 0.772); most
+Tenpounder errors are predicted as Bangus.
+
+Results come from one training run. An earlier 98.24 % result was invalid because photos
+appeared in more than one split (see Dataset and splits); all results before the rebuild were
+discarded.
 
 ---
 
 ## Known limitations
-- Test images come from the same source dataset as training; accuracy may differ on new field photos.
+- Some classes have small test sets (15 to 23 images), so one error changes their recall by
+  4 to 7 percentage points.
+- All results come from one training run on one dataset, and some of its images look like web
+  photos rather than field photos. Accuracy may differ on new field photos.
+- The classifier is closed-set: it always picks one of the 31 species. Non-fish rejection relies
+  on the YOLO detector, the blank-image check, and confidence thresholds, not on the model itself.
+- The end-to-end pipeline (detector + classifier) was not evaluated separately; the numbers above
+  are for the classifier on its own test set.
 - The detector may miss some fish; a missed fish never reaches the classifier.
 - Boxes can be tight, sometimes cutting off a tail or head.
-- Without a `not_fish` class, non-fish rejection relies on the YOLO detector, the blank-image
-  check, and confidence thresholds.
 - Species info in `fish_info.py` is a draft — verify every entry against FishBase / NAST
   before publication.
 
 ## Credits and licenses
-- Kaggle `markdaniellampa/fish-dataset`; iNaturalist photos (check each photo's license).
+- Kaggle `markdaniellampa/fishspecies-augmented-v3` (Cabuyao Port Fish Image Dataset);
+  iNaturalist photos (check each photo's license).
 - Open Images V7 (CC BY 4.0).
 - Ultralytics YOLO (AGPL-3.0), PyTorch / torchvision, Streamlit.
 - Species data: FishBase (fishbase.org); NAST Philippines assessment of introduced freshwater fishes.

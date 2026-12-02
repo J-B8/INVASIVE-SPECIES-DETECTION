@@ -328,7 +328,7 @@ def main():
 
     with st.sidebar:
         st.header("Settings")
-        det_threshold = st.slider("Detection Sensitivity (YOLO confidence)", 0.05, 0.90, 0.25, 0.01)
+        det_threshold = st.slider("Detection Sensitivity (YOLO confidence)", 0.05, 0.90, 0.70, 0.01)
         threshold = st.slider("Confidence threshold", 0.1, 0.95, config.CONFIDENCE_THRESHOLD, 0.05)
         top_k = st.slider("Top-K predictions", 1, 5, config.TOP_K)
             
